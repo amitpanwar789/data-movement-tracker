@@ -33,19 +33,37 @@ type detected map[string]map[string]bool
 // scan adds the values found in text to d and returns the redacted text.
 func (d detected) scan(text string) string {
 	for _, det := range detectors {
-		text = det.pattern.ReplaceAllStringFunc(text, func(match string) string {
-			value := det.normalise(match)
-			if !det.valid(value) {
-				return match
-			}
+		text = d.replace(det, text)
+	}
+	return text
+}
+
+func (d detected) replace(det detector, text string) string {
+	var out strings.Builder
+	for {
+		loc := det.pattern.FindStringIndex(text)
+		if loc == nil {
+			out.WriteString(text)
+			return out.String()
+		}
+		start, end := loc[0], loc[1]
+		value := det.normalise(text[start:end])
+		if det.valid(value) {
 			if d[det.dataType] == nil {
 				d[det.dataType] = map[string]bool{}
 			}
 			d[det.dataType][value] = true
-			return "[" + det.dataType + "]"
-		})
+			out.WriteString(text[:start] + "[" + det.dataType + "]")
+		} else {
+			// Skip only the first group of digits: in "2024 9999 9999 0019" the
+			// real number overlaps the match that failed.
+			if i := strings.IndexAny(text[start:end], " -"); i >= 0 {
+				end = start + i
+			}
+			out.WriteString(text[:end])
+		}
+		text = text[end:]
 	}
-	return text
 }
 
 // findings replaces the raw values with counts and fingerprints.

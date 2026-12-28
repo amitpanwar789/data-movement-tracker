@@ -114,7 +114,9 @@ class EndToEnd(unittest.TestCase):
                 t.upload("yash", "team-data", self.key("other.csv"), t.csv(new_pans(300)), t.minutes_ago(10))]
         t.deliver(*recs)
         t.wait_records(*recs)
-        self.assertEqual(t.lineage(t.artifact("team-data", self.key("other.csv"))["id"])["edges"], [])
+        other = t.artifact("team-data", self.key("other.csv"))
+        self.assertEqual((other["scan_status"], other["findings"]), ("SCANNED", [{"data_type": "IN_PAN", "distinct_count": 300}]))
+        self.assertEqual(t.lineage(other["id"])["edges"], [])
 
     def test_7_duplicate_delivery_changes_nothing(self):
         r = t.upload("xena", "public-site", self.key("dup.csv"), t.csv(new_pans(20)), t.minutes_ago(5))
@@ -137,6 +139,16 @@ class EndToEnd(unittest.TestCase):
         event, alert = self.prompt_artifact(marker)
         self.assertEqual(event["payload"]["prompt"]["decision"], "ALLOW")
         self.assertIsNone(alert)
+
+    def test_8b_cards_and_aadhaars_are_redacted_in_the_record(self):
+        # Fixed test numbers. The four digits in front once hid the real number from the scan.
+        card, aadhaar, marker = "4111 1111 1111 1111", "9999 9999 0019", f"marker-{self.run_id}"
+        SECRETS.extend([card, card.replace(" ", ""), aadhaar, aadhaar.replace(" ", "")])
+        status, body = t.prompt(f"{marker} order 1234 {card}, year 2024 {aadhaar}")
+        self.assertEqual(status, 200, body)
+        event, _ = self.prompt_artifact(marker)
+        found = {f["data_type"]: f["distinct_count"] for f in event["payload"]["prompt"]["findings"]}
+        self.assertEqual(found, {"CARD": 1, "AADHAAR": 1})
 
     def test_9_no_raw_pii_is_stored_or_logged(self):
         self.assertGreater(len(SECRETS), 1000, "run the whole file: this checks data from the other tests")

@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 )
@@ -92,6 +93,21 @@ func parseChatRequest(body []byte) (*chatRequest, error) {
 				return nil, errors.New("only text content is supported")
 			}
 		}
+	}
+	// Numbers are not scanned, so keep them too short to hold a card or Aadhaar number.
+	for _, limit := range []*int64{req.MaxTokens, req.MaxCompletionTokens, req.N, req.Seed} {
+		if limit != nil && (*limit < math.MinInt32 || *limit > math.MaxInt32) {
+			return nil, errors.New("a number is out of range")
+		}
+	}
+	for _, setting := range []*float64{req.Temperature, req.TopP} {
+		if setting == nil {
+			continue
+		}
+		if *setting < 0 || *setting > 2 {
+			return nil, errors.New("temperature and top_p must be between 0 and 2")
+		}
+		*setting = math.Round(*setting*1000) / 1000
 	}
 	// Postgres cannot store NUL, so such a prompt could never be recorded.
 	if strings.ContainsRune(req.Model, 0) || slices.ContainsFunc(req.texts(), func(s *string) bool { return strings.ContainsRune(*s, 0) }) {

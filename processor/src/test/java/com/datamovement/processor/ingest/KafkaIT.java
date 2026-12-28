@@ -93,7 +93,7 @@ class KafkaIT extends IntegrationTest {
                 .doesNotContain("ABCPE0042F").doesNotContain("ABCPE0043F");
     }
 
-    /** All of these are valid JSON that match the schema, but Postgres rejects them. */
+    /** All of these are valid JSON that match the schema, but Postgres cannot store them. */
     @Test
     void skipsMessagesThatPostgresCannotStore(CapturedOutput output) {
         String nul = "\\u0000";
@@ -101,6 +101,7 @@ class KafkaIT extends IntegrationTest {
         send(cleanPrompt("ai:unknown").replace("\"schema_version\"", "\"extra\":\"ABCPE0044F" + nul + "\",\"schema_version\""));
         send(cleanPrompt("ai:surrogate").replace("Summarise [IN_PAN]", "ABCPE0044F\\ud800"));
         send(cleanPrompt("ai:idx").replace("ai:idx", "ai:ABCPE0044F" + nul));
+        send(read("s3:long", "xena", 1, "prod-data/" + "\u20b9".repeat(1000), null));
         send(read("s3:nul", "xena", 1, "prod-data/KEY", null).replace("KEY", "ABCPE0044F" + nul));
         awaitDone(send(cleanPrompt("ai:good")));
 
@@ -118,15 +119,16 @@ class KafkaIT extends IntegrationTest {
     }
 
     @Test
-    void retriesUntilTheDatabaseWorksAndBlocksLaterMessages() throws InterruptedException {
+    void retriesUntilTheDatabaseWorksAndBlocksLaterMessages(CapturedOutput output) throws InterruptedException {
         awaitDone(send(cleanPrompt("ai:before")));
         long committed = committedOffset();
 
         // The last insert for a prompt fails, so this also shows that nothing is half stored.
         jdbc.sql("ALTER TABLE alerts RENAME TO alerts_away").update();
         long last;
+        long blocked;
         try {
-            send(prompt("ai:1", 2, "BLOCK", "pan-in-prompt", pans(0, 5)));
+            blocked = send(prompt("ai:1", 2, "BLOCK", "pan-in-prompt", pans(0, 5)));
             last = send(cleanPrompt("ai:2"));
             Thread.sleep(3000);
             assertThat(committedOffset()).isEqualTo(committed);
@@ -136,6 +138,7 @@ class KafkaIT extends IntegrationTest {
         }
         awaitDone(last);
 
+        assertThat(output).contains("Retrying offset " + blocked).contains("SQLState 42P01");
         assertThat(eventIds()).containsExactly("ai:1", "ai:2", "ai:before");
         assertThat(count("alerts")).isEqualTo(1);
     }

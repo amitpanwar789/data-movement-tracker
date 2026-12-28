@@ -63,36 +63,41 @@ class LineageRepository {
     }
 
     /**
-     * One row per read by the child's creator in the window before the child was created. The LATERAL
-     * subquery runs once per read and finds the version that was read. Reads whose file is not stored
-     * yet give no row.
+     * The files that the child's creator read in the window before creating it, one row per file
+     * version. The LATERAL subquery runs once per read and finds the version that was read; reads
+     * whose file is not stored yet give no row. Only the latest read of each version is kept before
+     * counting shared values, because counting is the slow part.
      */
     List<Candidate> findCandidates(UUID childId) {
         return jdbc.sql("""
-                SELECT parent.id AS artifact_id, r.event_id AS read_event_id, r.read_at,
-                       coalesce(parent.sha256 = c.sha256, false) AS same_content,
+                WITH candidates AS (
+                    SELECT DISTINCT ON (parent.id)
+                           parent.id AS artifact_id, r.event_id AS read_event_id, r.read_at,
+                           coalesce(parent.sha256 = c.sha256, false) AS same_content
+                    FROM artifacts c
+                    JOIN object_reads r ON r.person_id = c.person_id
+                                       AND r.read_at BETWEEN c.created_at - make_interval(hours => :windowHours)
+                                                         AND c.created_at
+                    JOIN LATERAL (
+                        SELECT v.*
+                        FROM artifacts v
+                        WHERE v.bucket = r.bucket AND v.object_key = r.object_key
+                          AND v.id <> c.id
+                          AND (v.version_id = r.version_id
+                               OR (r.version_id IS NULL AND v.created_at <= r.read_at))
+                        ORDER BY v.created_at DESC, v.event_id DESC
+                        LIMIT 1) parent ON true
+                    WHERE c.id = :childId
+                      AND parent.scan_status = 'SCANNED'
+                      AND parent.created_at < c.created_at
+                    ORDER BY parent.id, r.read_at DESC, r.event_id DESC
+                )
+                SELECT candidates.*,
                        (SELECT count(*)
                         FROM fingerprints cf
-                        JOIN fingerprints pf ON pf.artifact_id = parent.id
-                                            AND pf.data_type = cf.data_type
-                                            AND pf.fingerprint = cf.fingerprint
-                        WHERE cf.artifact_id = c.id) AS shared_values
-                FROM artifacts c
-                JOIN object_reads r ON r.person_id = c.person_id
-                                   AND r.read_at BETWEEN c.created_at - make_interval(hours => :windowHours)
-                                                     AND c.created_at
-                JOIN LATERAL (
-                    SELECT v.*
-                    FROM artifacts v
-                    WHERE v.bucket = r.bucket AND v.object_key = r.object_key
-                      AND v.id <> c.id
-                      AND (v.version_id = r.version_id
-                           OR (r.version_id IS NULL AND v.created_at <= r.read_at))
-                    ORDER BY v.created_at DESC, v.event_id DESC
-                    LIMIT 1) parent ON true
-                WHERE c.id = :childId
-                  AND parent.scan_status = 'SCANNED'
-                  AND parent.created_at < c.created_at
+                        JOIN fingerprints pf USING (data_type, fingerprint)
+                        WHERE cf.artifact_id = :childId AND pf.artifact_id = candidates.artifact_id) AS shared_values
+                FROM candidates
                 """)
                 .param("childId", childId)
                 .param("windowHours", windowHours)

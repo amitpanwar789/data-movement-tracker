@@ -372,7 +372,7 @@ func TestStrongestActionWins(t *testing.T) {
 func TestRedactionKeepsTheRequestShape(t *testing.T) {
 	h := newHarness(t, options{policies: mixedPolicies})
 	status, _ := h.chat(`{"model":"m","messages":[{"role":"system","content":"pay ` + card + ` now"},
-		{"role":"user","content":[{"type":"text","text":"clean"},{"type":"text","text":"id ` + aadhaar + `"}]}],"top_p":0.9}`)
+		{"role":"user","content":[{"type":"text","text":"clean"},{"type":"text","text":"id ` + aadhaar + `"}]}],"top_p":0.90004111111111}`)
 	want := `{"model":"m","messages":[{"role":"system","content":"pay [CARD] now"},` +
 		`{"role":"user","content":[{"type":"text","text":"clean"},{"type":"text","text":"id [AADHAAR]"}]}],"top_p":0.9}`
 	if got := h.sentUpstream(); status != 200 || len(got) != 1 || got[0].body != want {
@@ -420,6 +420,9 @@ func TestUnsupportedRequestsAreRejected(t *testing.T) {
 		"tools":                       `{"model":"m","tools":[],` + ok + `}`,
 		"field in another case":       `{"model":"m","Messages":[],` + ok + `}`,
 		"duplicate field":             `{"model":"m",` + ok + `,` + ok + `}`,
+		"card in max_tokens":          `{"model":"m","max_tokens":` + card + `,` + ok + `}`,
+		"aadhaar in seed":             `{"model":"m","seed":` + aadhaar + `,` + ok + `}`,
+		"card in temperature":         `{"model":"m","temperature":` + card + `,` + ok + `}`,
 		"NUL in text":                 message(`{"role":"user","content":"a\u0000b"}`),
 		"temperature as text":         `{"model":"m","temperature":"` + card + `",` + ok + `}`,
 		"fractional max_tokens":       `{"model":"m","max_tokens":1.5,` + ok + `}`,

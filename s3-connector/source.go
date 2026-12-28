@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -49,6 +51,10 @@ func (s *folderSource) Next(context.Context) (*batch, error) {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
+		if errors.Is(err, fs.ErrPermission) {
+			s.log.Warn("no permission to read file, will retry", "file", name)
+			continue // one unreadable file must not hold up the rest
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read inbox file: %w", err)
 		}

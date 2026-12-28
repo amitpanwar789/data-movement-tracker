@@ -150,6 +150,7 @@ Both Go and Java implement these and must pass the same `contracts/pii-test-case
 | `IN_PAN` | `\b[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z]\d{4}[A-Za-z]\b` | None | Uppercase |
 
 - Run in the order shown. Replace a valid match with its placeholder before the next detector runs, so part of a card is never reported as an Aadhaar number.
+- If a match fails its checksum, skip only its first group of digits and search again. In `2024 9999 9999 0019` the valid number overlaps the failed match.
 - Counts are of **distinct normalised values**.
 - Redaction replaces each match with `[CARD]`, `[AADHAAR]` or `[IN_PAN]`.
 - `IN_PAN` is the Indian tax ID. It is named this way because "PAN" also means a card number.
@@ -440,7 +441,8 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 - A file merged from two sources shows only one parent.
 - A person who gets the file outside S3, such as by email, has no read record and is not linked.
 - Files uploaded before tracking started are unknown.
-- Values split across two prompt messages, joined to other text by an underscore, or written with unusual separators are not detected.
+- Values split across two prompt messages or two text parts of one message, joined to other text by an underscore, or written with unusual separators are not detected.
+- In a run of several numbers separated only by spaces, digits from two neighbours can pass the card checksum by chance, so the reported type or value can be wrong.
 - Bucket and key names are stored as they are, so a file **named** after a PAN would put that value in the database.
 - A prompt with more than roughly 15,000 distinct sensitive values makes an event too large for Kafka. The gateway refuses it with 503, but no alert is recorded.
 

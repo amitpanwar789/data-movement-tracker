@@ -38,6 +38,12 @@ def put_content(bucket, key, content, version="v1"):
     path = ROOT / "runtime" / "objects" / bucket / key / version
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+    # The containers run as another user, so everything must be readable whatever your umask is.
+    path.chmod(0o644)
+    for folder in path.parents:
+        if folder.name == "objects":
+            break
+        folder.chmod(0o755)
 
 
 def record(name, user, bucket, key, at, version=None, source=None):
@@ -63,6 +69,7 @@ def deliver(*records):
     name = f"{time.time_ns()}-{uuid.uuid4().hex[:6]}"
     tmp = inbox / f"{name}.tmp"
     tmp.write_text(json.dumps({"Records": records}), encoding="utf-8")
+    tmp.chmod(0o644)
     os.replace(tmp, inbox / f"{name}.json")
 
 

@@ -172,6 +172,36 @@
    "redacted": "4111111111111112"
   },
   {
+   "name": "aadhaar after a year",
+   "text": "year 2024 9999 9999 0019",
+   "values": {
+    "AADHAAR": [
+     "999999990019"
+    ]
+   },
+   "redacted": "year 2024 [AADHAAR]"
+  },
+  {
+   "name": "card after four digits",
+   "text": "1234 4111 1111 1111 1111",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ]
+   },
+   "redacted": "1234 [CARD]"
+  },
+  {
+   "name": "aadhaar list after a year",
+   "text": "2024 9999 9999 0019 9999 9999 0019",
+   "values": {
+    "AADHAAR": [
+     "999999990019"
+    ]
+   },
+   "redacted": "2024 [AADHAAR] [AADHAAR]"
+  },
+  {
    "name": "all types in csv",
    "text": "id,pan,aadhaar,card\n1,ABCPE1234F,999999990019,4111111111111111\n",
    "values": {

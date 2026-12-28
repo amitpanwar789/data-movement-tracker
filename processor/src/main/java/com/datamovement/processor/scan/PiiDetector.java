@@ -8,7 +8,6 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
-import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,18 +38,33 @@ public final class PiiDetector {
     public static Detection detect(String text) {
         Map<DataType, SortedSet<String>> found = new EnumMap<>(DataType.class);
         for (Rule rule : RULES) {
-            text = rule.pattern().matcher(text).replaceAll(match -> replacement(rule, match, found));
+            text = replace(rule, text, found);
         }
         return new Detection(found, text);
     }
 
-    private static String replacement(Rule rule, MatchResult match, Map<DataType, SortedSet<String>> found) {
-        String value = rule.normalise().apply(match.group());
-        if (!rule.valid().test(value)) {
-            return Matcher.quoteReplacement(match.group());
+    private static String replace(Rule rule, String text, Map<DataType, SortedSet<String>> found) {
+        StringBuilder out = new StringBuilder();
+        Matcher matcher = rule.pattern().matcher(text);
+        int position = 0;
+        while (matcher.find(position)) {
+            String value = rule.normalise().apply(matcher.group());
+            if (rule.valid().test(value)) {
+                found.computeIfAbsent(rule.type(), type -> new TreeSet<>()).add(value);
+                out.append(text, position, matcher.start()).append('[').append(rule.type()).append(']');
+                position = matcher.end();
+            } else {
+                // Skip only the first group of digits: in "2024 9999 9999 0019" the real number
+                // overlaps the match that failed.
+                int end = matcher.start();
+                while (end < matcher.end() && Character.isLetterOrDigit(text.charAt(end))) {
+                    end++;
+                }
+                out.append(text, position, end);
+                position = end;
+            }
         }
-        found.computeIfAbsent(rule.type(), type -> new TreeSet<>()).add(value);
-        return "[" + rule.type() + "]";
+        return out.append(text, position, text.length()).toString();
     }
 
     /** From the right, double every second digit (9 is subtracted if that exceeds 9). The sum must divide by 10. */

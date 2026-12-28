@@ -1,9 +1,10 @@
 package com.datamovement.processor.ingest;
 
-import com.datamovement.processor.policy.Policy;
+import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import java.nio.charset.StandardCharsets;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -31,14 +32,25 @@ public class EventParser {
                 throw new InvalidEventException();
             }
             ActivityEvent event = json.treeToValue(tree, ActivityEvent.class);
-            // HLD 4.3 allows a null policy_id only for ALLOW; the schema does not check this.
-            if (event.prompt() != null && event.prompt().policyId() == null
-                    && event.prompt().decision() != Policy.Action.ALLOW) {
+            if (tooLong(event.actor().rawId(), 2048) || tooLong(event.resource()) || tooLong(event.copySource())) {
                 throw new InvalidEventException();
             }
             return event;
         } catch (JacksonException e) {
             throw new InvalidEventException();
         }
+    }
+
+    /**
+     * Postgres cannot index values over about 2,700 bytes. The schema limits characters, but one
+     * character can take several bytes, so the bytes are checked here.
+     */
+    private static boolean tooLong(String value, int maxBytes) {
+        return value != null && value.getBytes(StandardCharsets.UTF_8).length > maxBytes;
+    }
+
+    private static boolean tooLong(ObjectRef object) {
+        return object != null
+                && (tooLong(object.bucket(), 255) || tooLong(object.key(), 1024) || tooLong(object.versionId(), 1024));
     }
 }

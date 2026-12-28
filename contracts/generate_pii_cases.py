@@ -24,12 +24,19 @@ DETECTORS = [
 def scan(text):
     found = {}
     for name, rx, norm, ok in DETECTORS:
-        def sub(m):
+        out, pos = "", 0
+        while m := re.compile(rx, re.ASCII).search(text, pos):
             v = norm(m.group())
-            if not ok(v): return m.group()
-            found.setdefault(name, set()).add(v)
-            return f"[{name}]"
-        text = re.sub(rx, sub, text, flags=re.ASCII)
+            if ok(v):
+                found.setdefault(name, set()).add(v)
+                out += text[pos:m.start()] + f"[{name}]"
+                pos = m.end()
+            else:
+                # Skip only the first group: in "2024 9999 9999 0019" the real number overlaps the failed match.
+                end = m.start() + len(re.split("[ -]", m.group())[0])
+                out += text[pos:end]
+                pos = end
+        text = out + text[pos:]
     return {k: sorted(v) for k, v in found.items()}, text
 
 def make_aadhaar(r):
@@ -52,6 +59,8 @@ NAMED = {
     "bad verhoeff": "999999990010", "aadhaar cannot start with 1": "199999990019",
     "valid card": "4111111111111111", "card with spaces": "4111 1111 1111 1111", "card with hyphens": "4111-1111-1111-1111",
     "card then cvv": "4111 1111 1111 1111 123", "amex": "3782 822463 10005", "bad luhn": "4111111111111112",
+    "aadhaar after a year": "year 2024 9999 9999 0019", "card after four digits": "1234 4111 1111 1111 1111",
+    "aadhaar list after a year": "2024 9999 9999 0019 9999 9999 0019",
     "all types in csv": "id,pan,aadhaar,card\n1,ABCPE1234F,999999990019,4111111111111111\n",
     "json text": '{"pan":"ABCPE1234F","n":1}', "non-ascii text": "ग्राहक ABCPE1234F naïve €5",
     "unicode lookalikes do not match": "ABCPE1234\u017f ABCPE1234\u212a \u0967\u0967\u0967\u0967",

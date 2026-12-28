@@ -1,0 +1,158 @@
+"""End-to-end scenarios from docs/HLD.md section 11, run against the Docker Compose stack."""
+import subprocess, unittest, uuid
+
+import tracker as t
+
+SECRETS = []  # every raw value generated in this run; none may be stored or logged
+
+
+def new_pans(n):
+    values = t.pans(n)
+    SECRETS.extend(values)
+    return values
+
+
+def compose(*args):
+    return subprocess.run(["docker", "compose", *args], cwd=t.ROOT, check=True, capture_output=True, timeout=90,
+                          encoding="utf-8", errors="replace").stdout
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.run_id = uuid.uuid4().hex[:8]
+
+    def key(self, name):
+        return f"{self.run_id}/{name}"
+
+    def seed(self, values, at, name="customers.csv"):
+        r = t.upload("xena", "prod-data", self.key(name), t.csv(values), at)
+        t.deliver(r)
+        t.wait_records(r)
+        return t.artifact("prod-data", self.key(name))
+
+    def prompt_artifact(self, marker):
+        """Find the prompt by a harmless marker kept in its redacted text."""
+        def find():
+            return next((e for e in t.get("/api/events", limit=500)
+                         if e["action"] == "PROMPT_SUBMITTED" and marker in e["payload"]["prompt"]["redacted_text"]), None)
+        event = t.wait_for("prompt event", find)
+        return event, next((a for a in t.get("/api/alerts", limit=500) if a["event_id"] == event["event_id"]), None)
+
+    def test_1_copy_chain_reaches_a_public_bucket(self):
+        content, k = t.csv(new_pans(500)), self.key
+        recs = [
+            t.upload("xena", "prod-data", k("customers.csv"), content, t.minutes_ago(30)),
+            t.copy("rahul", ("prod-data", k("customers.csv")), ("team-data", k("temp file.csv")), content, t.minutes_ago(20)),
+            t.copy("rahul", ("team-data", k("temp file.csv")), ("public-site", k("data.csv")), content, t.minutes_ago(10)),
+        ]
+        t.deliver(*recs)
+        t.wait_records(*recs)
+        public = t.artifact("public-site", k("data.csv"))
+        graph = t.lineage(public["id"])
+        self.assertEqual([n["label"] for n in graph["nodes"]],
+                         [f"prod-data/{k('customers.csv')}", f"team-data/{k('temp file.csv')}", f"public-site/{k('data.csv')}"])
+        self.assertEqual([(e["method"], e["confidence"]) for e in graph["edges"]], [("DIRECT_COPY", "CERTAIN")] * 2)
+        self.assertEqual(public["findings"], [{"data_type": "IN_PAN", "distinct_count": 500}])
+        [alert] = t.alerts_for(public["id"])
+        self.assertEqual((alert["policy_id"], alert["severity"], alert["person_id"]), ("sensitive-file-in-public-bucket", "CRITICAL", "rahul"))
+        self.assertEqual(t.alerts_for(t.artifact("team-data", k("temp file.csv"))["id"]), [])
+
+    def test_2_unchanged_reupload(self):
+        values = new_pans(20)
+        source = self.seed(values, t.minutes_ago(30))
+        recs = [t.read("yash", "prod-data", self.key("customers.csv"), t.minutes_ago(20)),
+                t.upload("yash", "team-data", self.key("renamed.csv"), t.csv(values), t.minutes_ago(10))]
+        t.deliver(*recs)
+        t.wait_records(*recs)
+        [edge] = t.lineage(t.artifact("team-data", self.key("renamed.csv"))["id"])["edges"]
+        self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "SAME_CONTENT", "HIGH"))
+
+    def test_3_modified_reupload(self):
+        values = new_pans(500)
+        source = self.seed(values, t.minutes_ago(30))
+        recs = [t.read("yash", "prod-data", self.key("customers.csv"), t.minutes_ago(20)),
+                t.upload("yash", "team-data", self.key("report.csv"), t.csv(values[:290] + new_pans(10)), t.minutes_ago(10))]
+        t.deliver(*recs)
+        t.wait_records(*recs)
+        [edge] = t.lineage(t.artifact("team-data", self.key("report.csv"))["id"])["edges"]
+        self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "PII_OVERLAP", "PROBABLE"))
+        self.assertEqual((edge["evidence"]["shared_values"], edge["evidence"]["child_values"]), (290, 300))
+        self.assertAlmostEqual(edge["evidence"]["containment"], 290 / 300, places=2)
+
+    def leak(self, read_first):
+        values, marker = new_pans(500), f"marker-{self.run_id}"
+        source = self.seed(values, t.minutes_ago(30))
+        read = t.read("yash", "prod-data", self.key("customers.csv"), t.minutes_ago(12))
+        if read_first:
+            t.deliver(read)
+            t.wait_records(read)
+        before = t.http("GET", t.FAKE_AI + "/requests")[1]["count"]
+        status, body = t.prompt(f"{marker} Summarise these customers:\n" + "\n".join(values[:40]))
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["error"]["policy_id"], "pan-in-prompt")
+        self.assertEqual(t.http("GET", t.FAKE_AI + "/requests")[1]["count"], before)
+        _, alert = self.prompt_artifact(marker)
+        self.assertEqual((alert["severity"], alert["action_taken"], alert["person_id"]), ("HIGH", "BLOCK", "yash"))
+        if not read_first:
+            self.assertEqual(t.get(f"/api/alerts/{alert['id']}")["lineage"]["edges"], [])
+            t.deliver(read)
+            t.wait_records(read)
+        graph = t.get(f"/api/alerts/{alert['id']}")["lineage"]
+        [edge] = graph["edges"]
+        self.assertEqual((edge["parent_id"], edge["method"], edge["evidence"]["shared_values"]), (source["id"], "PII_OVERLAP", 40))
+        self.assertEqual([n["label"] for n in graph["nodes"]], [f"prod-data/{self.key('customers.csv')}", "AI prompt"])
+
+    def test_4_download_then_paste_into_a_prompt(self):
+        self.leak(read_first=True)
+
+    def test_5_download_event_arrives_after_the_prompt(self):
+        self.leak(read_first=False)
+
+    def test_6_unrelated_data_is_not_linked(self):
+        self.seed(new_pans(300), t.minutes_ago(30))
+        recs = [t.read("yash", "prod-data", self.key("customers.csv"), t.minutes_ago(20)),
+                t.upload("yash", "team-data", self.key("other.csv"), t.csv(new_pans(300)), t.minutes_ago(10))]
+        t.deliver(*recs)
+        t.wait_records(*recs)
+        self.assertEqual(t.lineage(t.artifact("team-data", self.key("other.csv"))["id"])["edges"], [])
+
+    def test_7_duplicate_delivery_changes_nothing(self):
+        r = t.upload("xena", "public-site", self.key("dup.csv"), t.csv(new_pans(20)), t.minutes_ago(5))
+        last = t.read("xena", "public-site", self.key("dup.csv"), t.minutes_ago(4))
+        t.deliver(r)
+        t.deliver(r)
+        t.deliver(last)  # one partition, so once this is stored the duplicates have been handled
+        t.wait_records(last)
+        self.assertEqual(len(t.get("/api/artifacts", bucket="public-site", key=self.key("dup.csv"))), 1)
+        self.assertEqual(len(t.alerts_for(t.artifact("public-site", self.key("dup.csv"))["id"])), 1)
+        self.assertEqual(sum(e["event_id"] == "s3:" + r["eventID"] for e in t.get("/api/events", limit=500)), 1)
+
+    def test_8_clean_prompt_is_forwarded(self):
+        marker = f"marker-{self.run_id}"
+        status, body = t.prompt(f"{marker} Write a haiku about Kafka")
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["choices"][0]["message"]["content"])
+        sent = t.http("GET", t.FAKE_AI + "/requests")[1]["bodies"]
+        self.assertEqual(sum(marker in b for b in sent), 1)
+        event, alert = self.prompt_artifact(marker)
+        self.assertEqual(event["payload"]["prompt"]["decision"], "ALLOW")
+        self.assertIsNone(alert)
+
+    def test_9_no_raw_pii_is_stored_or_logged(self):
+        self.assertGreater(len(SECRETS), 1000, "run the whole file: this checks data from the other tests")
+        stores = {
+            "Kafka": compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "localhost:9092",
+                             "--topic", "activity.v1", "--from-beginning", "--timeout-ms", "8000"),
+            "Postgres": compose("exec", "-T", "postgres", "pg_dump", "-U", "tracker", "--data-only", "tracker"),
+        }
+        for name, dump in stores.items():
+            self.assertIn("PROMPT_SUBMITTED", dump, f"{name} dump looks empty")
+        stores["service logs"] = compose("logs", "--no-color", "processor", "ai-gateway", "s3-connector")
+        for name, dump in stores.items():
+            upper = dump.upper()
+            leaked = sum(s in upper for s in SECRETS)
+            self.assertEqual(leaked, 0, f"{leaked} raw values found in {name}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

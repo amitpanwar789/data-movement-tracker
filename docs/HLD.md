@@ -440,6 +440,9 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 - A file merged from two sources shows only one parent.
 - A person who gets the file outside S3, such as by email, has no read record and is not linked.
 - Files uploaded before tracking started are unknown.
+- Values split across two prompt messages, joined to other text by an underscore, or written with unusual separators are not detected.
+- Bucket and key names are stored as they are, so a file **named** after a PAN would put that value in the database.
+- A prompt with more than roughly 15,000 distinct sensitive values makes an event too large for Kafka. The gateway refuses it with 503, but no alert is recorded.
 
 ## 8. Processor details
 

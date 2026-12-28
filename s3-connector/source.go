@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+)
+
+// batch is one CloudTrail log file. Records stay undecoded so that one bad
+// record cannot spoil the others.
+type batch struct {
+	Name    string
+	Records []jsontext.Value
+}
+
+// RecordSource supplies CloudTrail records. A batch that is not acknowledged
+// is returned again, so nothing is lost if publishing it fails.
+type RecordSource interface {
+	// Next returns the oldest unacknowledged batch, or nil if there is none.
+	Next(ctx context.Context) (*batch, error)
+	Ack(ctx context.Context, b *batch) error
+}
+
+// folderSource reads *.json files from a folder in filename order. The folder
+// is read-only, so finished files are remembered in memory: after a restart
+// they are published again, which is harmless because event IDs are stable.
+type folderSource struct {
+	dir  string
+	done map[string]bool
+	log  *slog.Logger
+}
+
+func newFolderSource(dir string, log *slog.Logger) *folderSource {
+	return &folderSource{dir: dir, done: map[string]bool{}, log: log}
+}
+
+func (s *folderSource) Next(context.Context) (*batch, error) {
+	entries, err := os.ReadDir(s.dir) // sorted by filename
+	if err != nil {
+		return nil, fmt.Errorf("read inbox: %w", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if s.done[name] || !entry.Type().IsRegular() || filepath.Ext(name) != ".json" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("read inbox file: %w", err)
+		}
+		var file struct {
+			Records []jsontext.Value `json:"Records"`
+		}
+		// Lenient here, strict per record: a record with a duplicate field or bad
+		// UTF-8 is then rejected alone instead of with the whole file.
+		err = json.Unmarshal(data, &file, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+		if err != nil || file.Records == nil {
+			s.log.Warn("malformed file skipped", "file", name)
+			s.done[name] = true
+			continue
+		}
+		return &batch{Name: name, Records: file.Records}, nil
+	}
+	return nil, nil
+}
+
+func (s *folderSource) Ack(_ context.Context, b *batch) error {
+	s.done[b.Name] = true
+	return nil
+}

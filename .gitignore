@@ -1,4 +1,5 @@
-runtime/
+runtime/*/*
+!runtime/*/.gitkeep
 target/
 bin/
 __pycache__/

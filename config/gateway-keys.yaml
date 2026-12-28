@@ -1,0 +1,6 @@
+# LOCAL DEMO KEYS ONLY. Never put a real key in this file.
+keys:
+  - name: yash-laptop
+    key: demo-key-yash
+  - name: xena-laptop
+    key: demo-key-xena

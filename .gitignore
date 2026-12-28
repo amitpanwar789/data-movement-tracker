@@ -1,0 +1,9 @@
+runtime/
+target/
+bin/
+__pycache__/
+.env
+.idea/
+.vscode/
+*.iml
+compose.sandbox.yml

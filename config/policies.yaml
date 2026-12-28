@@ -1,0 +1,16 @@
+policies:
+  - id: pan-in-prompt
+    source: ai_gateway
+    when:
+      data_types: [IN_PAN]
+      min_count: 5
+    action: BLOCK
+    severity: HIGH
+  - id: sensitive-file-in-public-bucket
+    source: aws_s3
+    when:
+      data_types: [IN_PAN, AADHAAR, CARD]
+      min_count: 1
+      bucket_label: public
+    action: ALERT
+    severity: CRITICAL

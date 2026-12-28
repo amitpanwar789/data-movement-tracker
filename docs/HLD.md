@@ -1,0 +1,526 @@
+# Data Movement Tracker: High-Level Design (POC)
+
+**Status:** implemented in local mode (M0 to M3). AWS mode (M4) is not built. Shared ports and settings are in `contracts/runtime.md`.
+
+## 1. Goal
+
+Track sensitive data as it moves through AWS S3 and into AI prompts, and explain each alert with the path the data took.
+
+**The POC must prove one story:**
+
+> X uploads `customers.csv`. Y downloads it, edits it on a laptop and pastes 40 rows into an AI prompt. The gateway blocks the prompt, and the alert says the data probably came from `prod-data/customers.csv`, which Y downloaded earlier.
+
+We never see Y's laptop. We see the download, then compare what comes back with what Y downloaded.
+
+### In scope
+- S3 upload, download, copy and delete events, taken from CloudTrail records
+- AI gateway that allows, redacts or blocks prompts
+- Detection of Indian PAN, Aadhaar and card numbers in CSV, JSON and TXT files up to 10 MB
+- Lineage for direct copies, identical re-uploads and modified re-uploads
+- Two policies: PANs in a prompt, and a sensitive file in a public bucket
+- REST API to read events, artifacts, lineage and alerts
+
+### Out of scope for the POC (see section 12)
+Retries and backoff, dead-letter topic, crash recovery tests, load tests, metrics dashboards, Kubernetes, UI, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
+
+Do not build these early. Section 5 lists the few design choices that must be right now because they are costly to change later.
+
+## 2. Architecture
+
+```
+                        +--------------------+
+CloudTrail records ---> | 1. s3-connector    |--+
+(local folder, later    |    Go              |  |
+ SQS + S3)              +--------------------+  |   +---------+   +------------------+   +----------+
+                                                +-->|  Kafka  |-->| 3. processor     |-->| Postgres |
+                        +--------------------+  |   | 1 topic |   |    Java, Spring  |   +----------+
+User (gateway key) ---> | 2. ai-gateway      |--+   +---------+   |    Boot          |
+                        |    Go              |                    |    REST API      |
+                        +---------+----------+                    +--------+---------+
+                                  | allowed or redacted                    | reads file content
+                                  v                                        v
+                        AI provider (or fake-ai)                  Object store (local folder,
+                                                                  later S3)
+```
+
+| Component | Does | Does not |
+|---|---|---|
+| **s3-connector** (Go) | Reads CloudTrail records, converts them to the common event, publishes to Kafka | Read file content, detect PII, touch Postgres |
+| **ai-gateway** (Go) | Identifies the user, scans the prompt, applies policy, publishes an event, forwards the request | Compute lineage, touch Postgres, call the processor |
+| **processor** (Java) | Stores events, fetches and scans files, stores fingerprints, builds lineage, applies S3 policies, raises alerts, serves the API | Call the AI provider |
+| **fake-ai** (Go, tiny) | Returns a fixed chat reply for local tests | Anything else |
+
+The processor is one deployable service with separate packages: `ingest`, `scan`, `lineage`, `policy`, `api`.
+
+**Stack:** current stable Go; Java 21; current stable Spring Boot; Postgres 16 or later with Flyway; Kafka in single-node KRaft mode; Docker Compose. Pin exact versions in the repo.
+
+## 3. Main flows
+
+### 3.1 S3 file
+1. The connector reads a CloudTrail record and publishes an event.
+2. The processor stores the event. If the event ID already exists, it stops.
+3. For an upload or copy, it creates an artifact, fetches that exact file version and scans it.
+4. It stores finding counts and fingerprints, never raw values.
+5. It updates lineage, then evaluates S3 policies.
+
+For a download, it stores a read record and updates lineage. For a delete, it marks the current artifact as deleted but keeps its history and fingerprints.
+
+### 3.2 AI prompt
+1. The user calls the gateway with their own gateway key.
+2. The gateway scans all message text and evaluates policy **locally**.
+3. It publishes an event holding the decision, redacted text and fingerprints.
+4. It then forwards the request, forwards a redacted version, or returns 403.
+5. The processor stores the prompt as an artifact, updates lineage, and raises an alert if the decision was not `ALLOW`. It does not re-evaluate the policy.
+
+**Timing:** a prompt event arrives in under a second, but CloudTrail records usually arrive minutes later. The download can therefore reach us **after** the prompt it explains. Lineage must be recalculated when the late event arrives (section 7.4).
+
+## 4. Contracts
+
+These are fixed before component work starts. Agents must not change them without the owner's approval. In the repo they live in `contracts/`.
+
+### 4.1 Kafka
+- Topic: `activity.v1`, one partition for the POC
+- Key: `resource.bucket + "/" + resource.key` for S3, `actor.raw_id` for prompts
+- Value: JSON, UTF-8, as below. Consumers ignore unknown fields.
+
+### 4.2 Event: S3
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "s3:7f1c2f0e-1111-4a4a-9b9b-000000000001",
+  "source": "aws_s3",
+  "action": "OBJECT_COPIED",
+  "occurred_at": "2027-01-04T10:05:00Z",
+  "actor": { "raw_id": "arn:aws:iam::111122223333:user/rahul" },
+  "resource": { "bucket": "team-data", "key": "temp.csv", "version_id": "v1" },
+  "copy_source": { "bucket": "prod-data", "key": "customers.csv", "version_id": null },
+  "prompt": null
+}
+```
+
+- `action`: `OBJECT_UPLOADED`, `OBJECT_READ`, `OBJECT_COPIED`, `OBJECT_DELETED`, `PROMPT_SUBMITTED`
+- `event_id`: `s3:` plus the CloudTrail `eventID`. It must be the same each time a record is processed.
+- `copy_source` is set only for `OBJECT_COPIED`.
+- `version_id` may be null for reads and copy sources. It means "the version current at `occurred_at`".
+- `version_id` is required for uploads and copies, so versioning must be enabled on tracked buckets.
+
+### 4.3 Event: prompt
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "ai:0b6f8c52-2222-4c4c-8d8d-000000000002",
+  "source": "ai_gateway",
+  "action": "PROMPT_SUBMITTED",
+  "occurred_at": "2027-01-04T10:17:00Z",
+  "actor": { "raw_id": "gwkey:yash-laptop" },
+  "resource": null,
+  "copy_source": null,
+  "prompt": {
+    "model": "example-model",
+    "redacted_text": "Summarise these customers: [IN_PAN], ...",
+    "decision": "BLOCK",
+    "policy_id": "pan-in-prompt",
+    "findings": [
+      {
+        "data_type": "IN_PAN",
+        "distinct_count": 1,
+        "fingerprints": ["f6756243ba3d4ebd8f472f4f26448660c1cfba64e7caaf0fe2b169d68be081e9"]
+      }
+    ]
+  }
+}
+```
+
+- `decision`: `ALLOW`, `ALERT`, `REDACT`, `BLOCK`
+- `policy_id` is null when the decision is `ALLOW`.
+- The example is shortened. A real blocked prompt would list at least five fingerprints.
+- `raw_id` uses the key's **name**, never the secret key.
+- Truncate `redacted_text` to 2,000 characters, after redaction.
+
+### 4.4 Detection rules
+
+Both Go and Java implement these and must pass the same `contracts/pii-test-cases.json`. Regexes must work in Go's RE2 engine, so lookaheads are not allowed. All matching is ASCII-only.
+
+| Type | Match | Extra check | Normalised form |
+|---|---|---|---|
+| `CARD` | `\b(?:\d{13,19}|\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}|\d{4}[ -]\d{6}[ -]\d{5})\b` | Luhn checksum | Digits only |
+| `AADHAAR` | `\b[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}\b` | Verhoeff checksum | Digits only |
+| `IN_PAN` | `\b[A-Za-z]{3}[ABCFGHJLPTabcfghjlpt][A-Za-z]\d{4}[A-Za-z]\b` | None | Uppercase |
+
+- Run in the order shown. Replace a valid match with its placeholder before the next detector runs, so part of a card is never reported as an Aadhaar number.
+- Counts are of **distinct normalised values**.
+- Redaction replaces each match with `[CARD]`, `[AADHAAR]` or `[IN_PAN]`.
+- `IN_PAN` is the Indian tax ID. It is named this way because "PAN" also means a card number.
+
+### 4.5 Fingerprints
+
+```
+fingerprint = lowercase_hex( HMAC-SHA256( key = FINGERPRINT_KEY, message = data_type + ":" + normalised_value ) )
+```
+
+A plain hash is not enough: these values have few combinations and could be guessed. The gateway and processor share `FINGERPRINT_KEY` through environment variables.
+
+Test vectors, using the key `poc-test-key`:
+
+| Type | Value | Fingerprint |
+|---|---|---|
+| `IN_PAN` | `ABCPE1234F` | `f6756243ba3d4ebd8f472f4f26448660c1cfba64e7caaf0fe2b169d68be081e9` |
+| `AADHAAR` | `999999990019` | `b43027bfdefbf5d7d5b95cb8e38bb1dd8eb94d1325d4518174fa153e27220a7e` |
+| `CARD` | `4111111111111111` | `df60a9d2ffa59152153a8d35a5d9d29117c5156e09e9ddc22701c8c2fe246a03` |
+
+Must **not** match: `999999990010` (bad Verhoeff), `4111111111111112` (bad Luhn), `ABCDE1234F` (invalid fourth letter).
+
+### 4.6 Configuration
+
+`config/identities.yaml` joins the same person across both sources. Without it, Y in AWS and Y in the gateway look like two people and the main story fails.
+
+```yaml
+people:
+  - id: xena
+    raw_ids: ["arn:aws:iam::111122223333:user/xena"]
+  - id: yash
+    raw_ids: ["arn:aws:iam::111122223333:user/yash", "gwkey:yash-laptop"]
+```
+
+The processor does this mapping. An unknown `raw_id` is used as the person ID unchanged.
+
+`config/buckets.yaml` labels buckets. "Public" is a **label** in the POC, so no real bucket has to be exposed.
+
+```yaml
+buckets:
+  prod-data: private
+  team-data: private
+  public-site: public
+```
+
+`config/policies.yaml`:
+
+```yaml
+policies:
+  - id: pan-in-prompt
+    source: ai_gateway
+    when:
+      data_types: [IN_PAN]
+      min_count: 5
+    action: BLOCK
+    severity: HIGH
+  - id: sensitive-file-in-public-bucket
+    source: aws_s3
+    when:
+      data_types: [IN_PAN, AADHAAR, CARD]
+      min_count: 1
+      bucket_label: public
+    action: ALERT
+    severity: CRITICAL
+```
+
+- `min_count` is the total distinct count across the listed types.
+- All conditions under `when` must be true.
+- For prompts, the strongest matching action wins: `BLOCK`, `REDACT`, `ALERT`, then `ALLOW`. S3 policies support only `ALERT`, because the action has already happened.
+- Invalid policy files stop the service at startup.
+
+### 4.7 Database
+
+Only the processor uses the database.
+
+```sql
+CREATE TABLE events (
+  event_id     TEXT PRIMARY KEY,
+  source       TEXT NOT NULL,
+  action       TEXT NOT NULL,
+  person_id    TEXT NOT NULL,
+  occurred_at  TIMESTAMPTZ NOT NULL,
+  received_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  payload      JSONB NOT NULL
+);
+
+-- One row per S3 file version, or per prompt. These are the lineage nodes.
+CREATE TABLE artifacts (
+  id                  UUID PRIMARY KEY,
+  kind                TEXT NOT NULL CHECK (kind IN ('S3_OBJECT', 'PROMPT')),
+  event_id            TEXT NOT NULL UNIQUE REFERENCES events(event_id),
+  person_id           TEXT NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL,
+  bucket              TEXT,
+  object_key          TEXT,
+  version_id          TEXT,
+  copy_source_bucket  TEXT,
+  copy_source_key     TEXT,
+  copy_source_version TEXT,
+  sha256              TEXT,
+  scan_status         TEXT NOT NULL CHECK (scan_status IN ('SCANNED', 'SKIPPED', 'FAILED')),
+  deleted_at          TIMESTAMPTZ,
+  UNIQUE (bucket, object_key, version_id)
+);
+CREATE INDEX artifacts_person_time ON artifacts (person_id, created_at);
+CREATE INDEX artifacts_copy_source ON artifacts (copy_source_bucket, copy_source_key);
+
+CREATE TABLE findings (
+  artifact_id    UUID NOT NULL REFERENCES artifacts(id),
+  data_type      TEXT NOT NULL,
+  distinct_count INT  NOT NULL,
+  PRIMARY KEY (artifact_id, data_type)
+);
+
+CREATE TABLE fingerprints (
+  artifact_id UUID NOT NULL REFERENCES artifacts(id),
+  data_type   TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (artifact_id, data_type, fingerprint)
+);
+CREATE INDEX fingerprints_value ON fingerprints (fingerprint);
+
+-- Stores the location, not an artifact ID, because the upload may arrive later.
+CREATE TABLE object_reads (
+  event_id   TEXT PRIMARY KEY REFERENCES events(event_id),
+  person_id  TEXT NOT NULL,
+  bucket     TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  version_id TEXT,
+  read_at    TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX object_reads_person_time ON object_reads (person_id, read_at);
+CREATE INDEX object_reads_object ON object_reads (bucket, object_key);
+
+-- One parent per child in the POC.
+CREATE TABLE lineage_edges (
+  child_id   UUID PRIMARY KEY REFERENCES artifacts(id),
+  parent_id  UUID NOT NULL REFERENCES artifacts(id),
+  method     TEXT NOT NULL CHECK (method IN ('DIRECT_COPY', 'SAME_CONTENT', 'PII_OVERLAP')),
+  confidence TEXT NOT NULL CHECK (confidence IN ('CERTAIN', 'HIGH', 'PROBABLE')),
+  evidence   JSONB NOT NULL,
+  CHECK (child_id <> parent_id)
+);
+CREATE INDEX lineage_edges_parent ON lineage_edges (parent_id);
+
+CREATE TABLE alerts (
+  id           UUID PRIMARY KEY,
+  policy_id    TEXT NOT NULL,
+  event_id     TEXT NOT NULL REFERENCES events(event_id),
+  artifact_id  UUID NOT NULL REFERENCES artifacts(id),
+  severity     TEXT NOT NULL,
+  action_taken TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (policy_id, event_id)
+);
+```
+
+### 4.8 Processor API
+
+| Method and path | Returns |
+|---|---|
+| `GET /api/events?limit=50` | Latest events |
+| `GET /api/artifacts?bucket=&key=` | All versions of a file |
+| `GET /api/artifacts/{id}` | One artifact with finding counts |
+| `GET /api/artifacts/{id}/lineage` | Ancestors and descendants |
+| `GET /api/alerts` | Latest alerts |
+| `GET /api/alerts/{id}` | One alert with its lineage |
+
+Lineage is read when requested, so an existing alert shows its path as soon as a late event supplies the link.
+
+```json
+{
+  "artifact_id": "33333333-3333-4333-8333-333333333333",
+  "nodes": [
+    { "id": "11111111-1111-4111-8111-111111111111", "kind": "S3_OBJECT", "label": "prod-data/customers.csv", "person_id": "xena", "created_at": "2027-01-04T10:00:00Z" },
+    { "id": "33333333-3333-4333-8333-333333333333", "kind": "PROMPT", "label": "AI prompt", "person_id": "yash", "created_at": "2027-01-04T10:17:00Z" }
+  ],
+  "edges": [
+    {
+      "parent_id": "11111111-1111-4111-8111-111111111111",
+      "child_id": "33333333-3333-4333-8333-333333333333",
+      "method": "PII_OVERLAP",
+      "confidence": "PROBABLE",
+      "evidence": { "read_event_id": "s3:7f1c2f0e-1111-4a4a-9b9b-000000000003", "read_at": "2027-01-04T10:05:00Z", "shared_values": 40, "child_values": 40, "containment": 1.0 }
+    }
+  ]
+}
+```
+
+### 4.9 Gateway API
+
+`POST /v1/chat/completions`, using the OpenAI-style request format, with `Authorization: Bearer <gateway key>`.
+
+| Case | Response |
+|---|---|
+| Unknown gateway key | 401 |
+| `stream: true`, or non-text content | 400, not supported in the POC |
+| Blocked by policy | 403 with `{"error":{"type":"policy_violation","policy_id":"pan-in-prompt","message":"..."}}` |
+| Scan error, or Kafka publish fails | 503, **and the prompt is not forwarded** |
+| Allowed or redacted | The provider's response, unchanged |
+
+- Scan every message in the request, including system messages.
+- Accept only fields that are scanned or harmless; reject any other field with 400, so text cannot bypass the scan. Always forward the re-encoded request, never the original bytes.
+- Replace the gateway key with the provider key before forwarding.
+- Set the provider with `UPSTREAM_BASE_URL` and `UPSTREAM_API_KEY`. The default is `fake-ai`. A provider without an OpenAI-compatible endpoint needs a small adapter.
+
+## 5. Decisions that must be right from day one
+
+1. **Duplicates are harmless.** Insert the event with `ON CONFLICT DO NOTHING`; if nothing was inserted, stop. One event's database changes share one transaction.
+2. **No reliance on arrival order.** Use `occurred_at` for logic, never `received_at`.
+3. **No raw PII** in Kafka, Postgres, logs or error messages.
+4. **Fail closed.** If the gateway cannot scan or record a prompt, it does not send it.
+5. **Acknowledge last.** Commit a Kafka offset after the database commit. In AWS mode, delete an SQS message after Kafka confirms the events.
+6. **Swappable inputs.** `RecordSource` (folder or SQS) in the connector and `ObjectStore` (folder or S3) in the processor are interfaces.
+
+## 6. S3 connector
+
+**Record mapping**
+
+| CloudTrail `eventName` | Action |
+|---|---|
+| `PutObject` | `OBJECT_UPLOADED` |
+| `GetObject` | `OBJECT_READ` |
+| `CopyObject` | `OBJECT_COPIED` |
+| `DeleteObject` | `OBJECT_DELETED` |
+| Anything else | Ignore, and log the name at debug level |
+
+- Skip records that contain an `errorCode`, since the action failed.
+- Skip principals listed in `IGNORED_PRINCIPALS`. **The processor's own role must be listed**, or each scan creates a new read event.
+- The copy source may be URL-encoded and may include a version ID. Decode it carefully.
+- Large files uploaded in parts produce different event names. The POC does not support them, so keep demo files under 5 MB.
+
+**Local mode:** read CloudTrail-format JSON files (`{"Records": [...]}`) from `INBOX_DIR`, in filename order, and publish them.
+
+**AWS mode:** CloudTrail writes logs to a separate log bucket. That bucket notifies SQS. The connector reads the message, downloads the gzipped log and publishes its records.
+
+> Before writing the mapper for AWS mode, capture one real record of each type and save it, with account details removed, as a test fixture. Confirm field names against those records, not from memory.
+
+## 7. Lineage
+
+```java
+public interface LineageService {
+    void onArtifactCreated(UUID artifactId);
+    void onObjectRead(String readEventId);
+    LineageGraph getLineage(UUID artifactId);
+}
+```
+
+### 7.1 Finding a file version
+If a version ID is known, use it. Otherwise use the newest version of that bucket and key with `created_at <= occurred_at` of the read or copy. If none exists yet, make no link; a later event will trigger another attempt.
+
+### 7.2 Choosing the parent
+**Direct copy:** if the child has a copy source, link to it as `DIRECT_COPY`, `CERTAIN`. Do not try the other methods.
+
+**Otherwise**, gather candidates: scanned artifacts this person read in the 24 hours before the child was created. The parent must have been created before the child. Then:
+
+1. Same SHA-256: `SAME_CONTENT`, `HIGH`.
+2. Otherwise compare fingerprints:
+
+```
+shared      = number of fingerprints in both parent and child
+containment = shared / number of fingerprints in the child
+link if shared >= 10 and containment >= 0.5   ->   PII_OVERLAP, PROBABLE
+```
+
+If several candidates match, prefer same content, then higher containment, then the most recent read. Keep both thresholds configurable.
+
+**Example:** the parent has 500 PANs and the child has 300, of which 290 are shared. Containment is 290 / 300 = 97%, so they are linked.
+
+### 7.3 Evidence
+Store why the link was made: read event ID, read time, shared count, child count and containment.
+
+### 7.4 Recalculation
+Recalculating a child replaces its existing edge, so repeating it is safe.
+
+| New arrival | Recalculate |
+|---|---|
+| Any artifact | That artifact |
+| A read by person P at time T | P's artifacts created from T to T + 24 hours |
+| An S3 artifact | Also children copied from that bucket and key, and artifacts created by anyone within 24 hours after they read that bucket and key |
+
+### 7.5 Reading the graph
+Use a recursive SQL query upwards and downwards from the artifact, with a depth limit of 20.
+
+### 7.6 Known limits
+- Encrypted, masked or screenshotted data cannot be matched.
+- Modified files with fewer than 10 shared values are not linked.
+- A file merged from two sources shows only one parent.
+- A person who gets the file outside S3, such as by email, has no read record and is not linked.
+- Files uploaded before tracking started are unknown.
+
+## 8. Processor details
+
+- **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
+- **Skip** files over 10 MB or with an extension other than `.csv`, `.json` or `.txt`; set `scan_status` to `SKIPPED`.
+- **Failed fetch or scan:** save the artifact as `FAILED`, log it and continue. Retries come later.
+- **Unreadable Kafka message:** log its offset without its content, and continue.
+- **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
+
+## 9. Repository layout
+
+```
+contracts/        event.schema.json, pii-test-cases.json, openapi.yaml
+config/           identities.yaml, buckets.yaml, policies.yaml
+s3-connector/     Go
+ai-gateway/       Go
+fake-ai/          Go
+processor/        Java, includes the Flyway migrations
+e2e/              end-to-end tests, CloudTrail fixtures and sample files
+docs/HLD.md       this document
+docker-compose.yml
+Makefile          make up, make test, make e2e, make demo
+```
+
+## 10. Build plan
+
+| Step | Work | Who | Done when |
+|---|---|---|---|
+| **M0** | Repo, contracts, configs, Docker Compose | One agent | Owner approves the contracts; Kafka and Postgres start |
+| **M1** | Thin end-to-end path | One agent | `make e2e` puts one CloudTrail record in the folder and `GET /api/events` returns it |
+| **M2a** | Full S3 connector (local mode) | Agent A | Component tests pass and review is done |
+| **M2b** | AI gateway and fake-ai | Agent B | Component tests pass and review is done |
+| **M2c** | Processor: scan, artifacts, policies, alerts, API | Agent C | Component tests pass and review is done |
+| **M3** | Lineage | Agent C | Scenarios 1 to 8 below pass |
+| **M4** | AWS mode and demo | One agent, with the owner | The main story works on a real AWS account |
+
+M2a, M2b and M2c run in parallel. The POC is complete after M4; M3 is already a working local demo.
+
+### Rules for agents
+1. Read this document and `contracts/` first. Work only in your own folder.
+2. If a contract seems wrong, **stop and ask the owner**. Do not work around it.
+3. Write unit tests for logic, and component tests against real Kafka and Postgres containers where used.
+4. Keep `make e2e` passing after every merge.
+5. Do not add features listed as out of scope.
+6. A different agent reviews each component against this document, not only against its tests.
+7. Never weaken or delete a failing test to make it pass.
+8. Use generated PII only. Never commit keys or real AWS account IDs.
+
+## 11. Acceptance scenarios
+
+These are the end-to-end tests. They live in `e2e/`.
+
+| # | Scenario | Expected |
+|---|---|---|
+| 1 | X uploads a file with 500 PANs; Rahul copies it to `team-data`, then to `public-site` | Three-node chain, both links `CERTAIN`; critical alert |
+| 2 | Y reads the file and uploads it unchanged under a new name | `SAME_CONTENT`, `HIGH` |
+| 3 | Y reads the file, then uploads 300 PANs, 290 of them from it | `PII_OVERLAP`, `PROBABLE`, containment about 0.97 |
+| 4 | **Y reads the file, then submits 40 of its PANs in a prompt** | 403; nothing reaches fake-ai; alert shows the link to the file |
+| 5 | Same as 4, but the read event arrives **after** the prompt event | Same final result as 4 |
+| 6 | Y reads the file, then uploads a file with 300 unrelated PANs | No link |
+| 7 | The same CloudTrail file is processed twice | No duplicate events, artifacts or alerts |
+| 8 | A prompt has no sensitive data | Forwarded; no alert |
+
+Also check that no raw test PII appears in Kafka messages, Postgres or service logs.
+
+## 12. After the POC
+
+Build in this order:
+1. Retries with backoff, and a dead-letter topic
+2. Crash test: kill each service mid-run and show that no events are lost
+3. Metrics, Grafana dashboard and k6 load test
+4. Bulk-download policy, and detecting when a bucket becomes public
+5. Multipart uploads, multiple parents and streaming AI responses
+6. Kubernetes
+
+## 13. AWS setup for M4
+
+- Create a **billing alert first**. CloudTrail S3 data events and S3 storage can cost money, so check current pricing.
+- Enable CloudTrail S3 data events, read and write, for the demo buckets only.
+- Turn on versioning for the demo buckets.
+- Use a separate bucket for CloudTrail logs, and do not track it.
+- Keep every bucket private. "Public" is only a label in `buckets.yaml`.
+- Give the connector access only to its queue and the log bucket. Give the processor read access only to the demo buckets.
+- Upload generated data only, and delete everything after recording the demo.

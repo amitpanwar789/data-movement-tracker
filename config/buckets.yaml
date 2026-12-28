@@ -1,0 +1,5 @@
+# "public" is only a label in the POC. Unlisted buckets are treated as private.
+buckets:
+  prod-data: private
+  team-data: private
+  public-site: public

@@ -1,0 +1,8 @@
+# Joins one person's identities across sources. Unknown raw_ids are used as-is.
+people:
+  - id: xena
+    raw_ids: ["arn:aws:iam::111122223333:user/xena"]
+  - id: yash
+    raw_ids: ["arn:aws:iam::111122223333:user/yash", "gwkey:yash-laptop"]
+  - id: rahul
+    raw_ids: ["arn:aws:iam::111122223333:user/rahul"]

@@ -1,0 +1,1037 @@
+{
+ "note": "All values are generated. 'values' maps data type to sorted distinct normalised values.",
+ "fingerprint_key": "poc-test-key",
+ "fingerprints": [
+  {
+   "data_type": "IN_PAN",
+   "value": "ABCPE1234F",
+   "fingerprint": "f6756243ba3d4ebd8f472f4f26448660c1cfba64e7caaf0fe2b169d68be081e9"
+  },
+  {
+   "data_type": "AADHAAR",
+   "value": "999999990019",
+   "fingerprint": "b43027bfdefbf5d7d5b95cb8e38bb1dd8eb94d1325d4518174fa153e27220a7e"
+  },
+  {
+   "data_type": "CARD",
+   "value": "4111111111111111",
+   "fingerprint": "df60a9d2ffa59152153a8d35a5d9d29117c5156e09e9ddc22701c8c2fe246a03"
+  }
+ ],
+ "cases": [
+  {
+   "name": "empty",
+   "text": "",
+   "values": {},
+   "redacted": ""
+  },
+  {
+   "name": "no pii",
+   "text": "Total 12345 for order AB12, call 9876543210",
+   "values": {},
+   "redacted": "Total 12345 for order AB12, call 9876543210"
+  },
+  {
+   "name": "valid pan",
+   "text": "PAN is ABCPE1234F.",
+   "values": {
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "PAN is [IN_PAN]."
+  },
+  {
+   "name": "lowercase pan",
+   "text": "abcpe1234f",
+   "values": {
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "[IN_PAN]"
+  },
+  {
+   "name": "invalid fourth letter",
+   "text": "ABCDE1234F",
+   "values": {},
+   "redacted": "ABCDE1234F"
+  },
+  {
+   "name": "pan inside a word",
+   "text": "XABCPE1234F ABCPE1234FX",
+   "values": {},
+   "redacted": "XABCPE1234F ABCPE1234FX"
+  },
+  {
+   "name": "duplicate pan counted once",
+   "text": "ABCPE1234F, abcpe1234f",
+   "values": {
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "[IN_PAN], [IN_PAN]"
+  },
+  {
+   "name": "valid aadhaar",
+   "text": "999999990019",
+   "values": {
+    "AADHAAR": [
+     "999999990019"
+    ]
+   },
+   "redacted": "[AADHAAR]"
+  },
+  {
+   "name": "aadhaar with spaces",
+   "text": "9999 9999 0019",
+   "values": {
+    "AADHAAR": [
+     "999999990019"
+    ]
+   },
+   "redacted": "[AADHAAR]"
+  },
+  {
+   "name": "aadhaar with hyphens",
+   "text": "9999-9999-0019",
+   "values": {
+    "AADHAAR": [
+     "999999990019"
+    ]
+   },
+   "redacted": "[AADHAAR]"
+  },
+  {
+   "name": "bad verhoeff",
+   "text": "999999990010",
+   "values": {},
+   "redacted": "999999990010"
+  },
+  {
+   "name": "aadhaar cannot start with 1",
+   "text": "199999990019",
+   "values": {},
+   "redacted": "199999990019"
+  },
+  {
+   "name": "valid card",
+   "text": "4111111111111111",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ]
+   },
+   "redacted": "[CARD]"
+  },
+  {
+   "name": "card with spaces",
+   "text": "4111 1111 1111 1111",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ]
+   },
+   "redacted": "[CARD]"
+  },
+  {
+   "name": "card with hyphens",
+   "text": "4111-1111-1111-1111",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ]
+   },
+   "redacted": "[CARD]"
+  },
+  {
+   "name": "card then cvv",
+   "text": "4111 1111 1111 1111 123",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ]
+   },
+   "redacted": "[CARD] 123"
+  },
+  {
+   "name": "amex",
+   "text": "3782 822463 10005",
+   "values": {
+    "CARD": [
+     "378282246310005"
+    ]
+   },
+   "redacted": "[CARD]"
+  },
+  {
+   "name": "bad luhn",
+   "text": "4111111111111112",
+   "values": {},
+   "redacted": "4111111111111112"
+  },
+  {
+   "name": "all types in csv",
+   "text": "id,pan,aadhaar,card\n1,ABCPE1234F,999999990019,4111111111111111\n",
+   "values": {
+    "CARD": [
+     "4111111111111111"
+    ],
+    "AADHAAR": [
+     "999999990019"
+    ],
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "id,pan,aadhaar,card\n1,[IN_PAN],[AADHAAR],[CARD]\n"
+  },
+  {
+   "name": "json text",
+   "text": "{\"pan\":\"ABCPE1234F\",\"n\":1}",
+   "values": {
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "{\"pan\":\"[IN_PAN]\",\"n\":1}"
+  },
+  {
+   "name": "non-ascii text",
+   "text": "ग्राहक ABCPE1234F naïve €5",
+   "values": {
+    "IN_PAN": [
+     "ABCPE1234F"
+    ]
+   },
+   "redacted": "ग्राहक [IN_PAN] naïve €5"
+  },
+  {
+   "name": "unicode lookalikes do not match",
+   "text": "ABCPE1234ſ ABCPE1234K ११११",
+   "values": {},
+   "redacted": "ABCPE1234ſ ABCPE1234K ११११"
+  },
+  {
+   "name": "underscore joins words",
+   "text": "x_ABCPE1234F",
+   "values": {},
+   "redacted": "x_ABCPE1234F"
+  },
+  {
+   "name": "random 0",
+   "text": "801815908302,LBCJB9264D,299603082463,3948 2199 3514,₹,OQMPN5146O",
+   "values": {
+    "AADHAAR": [
+     "299603082463",
+     "394821993514",
+     "801815908302"
+    ],
+    "IN_PAN": [
+     "LBCJB9264D",
+     "OQMPN5146O"
+    ]
+   },
+   "redacted": "[AADHAAR],[IN_PAN],[AADHAAR],[AADHAAR],₹,[IN_PAN]"
+  },
+  {
+   "name": "random 1",
+   "text": "3948 7574 9111\nx\n7276 0189 5551\nx\nx\nVYMBB5072U\n₹\n7372860242\n4075291703423662\n170\n4890 0326 0929 7\n884656321221",
+   "values": {
+    "CARD": [
+     "4075291703423662"
+    ],
+    "AADHAAR": [
+     "394875749111",
+     "727601895551",
+     "884656321221"
+    ],
+    "IN_PAN": [
+     "VYMBB5072U"
+    ]
+   },
+   "redacted": "[AADHAAR]\nx\n[AADHAAR]\nx\nx\n[IN_PAN]\n₹\n7372860242\n[CARD]\n170\n4890 0326 0929 7\n[AADHAAR]"
+  },
+  {
+   "name": "random 2",
+   "text": "x\n278666617608\n3372 1590 1093\n3590 1396 2457\nx\n1889\n5447 4994 5302 120\n4121 5472 8038 5283\nTHQBW4278Q\n4253888539336333",
+   "values": {
+    "CARD": [
+     "4121547280385283",
+     "4253888539336333"
+    ],
+    "AADHAAR": [
+     "278666617608",
+     "337215901093",
+     "359013962457",
+     "544749945302"
+    ],
+    "IN_PAN": [
+     "THQBW4278Q"
+    ]
+   },
+   "redacted": "x\n[AADHAAR]\n[AADHAAR]\n[AADHAAR]\nx\n1889\n[AADHAAR] 120\n[CARD]\n[IN_PAN]\n[CARD]"
+  },
+  {
+   "name": "random 3",
+   "text": "4513137353799077,4116 3726 5167 6120,402972997527,₹,2018 2633 0432,4839 5486 2057 9869,hello,hello",
+   "values": {
+    "CARD": [
+     "4116372651676120",
+     "4513137353799077",
+     "4839548620579869"
+    ],
+    "AADHAAR": [
+     "201826330432",
+     "402972997527"
+    ]
+   },
+   "redacted": "[CARD],[CARD],[AADHAAR],₹,[AADHAAR],[CARD],hello,hello"
+  },
+  {
+   "name": "random 4",
+   "text": "991805888710_hello_540187801758",
+   "values": {},
+   "redacted": "991805888710_hello_540187801758"
+  },
+  {
+   "name": "random 5",
+   "text": "4788 7838 4837 2612_8167 8750 1909 32_813412524278_3672 3268 6560",
+   "values": {},
+   "redacted": "4788 7838 4837 2612_8167 8750 1909 32_813412524278_3672 3268 6560"
+  },
+  {
+   "name": "random 6",
+   "text": "6,4894 8113 1144 0243,846288975140,UEXGA1451Z,4193141705864925,NGCCI0825F,648347824505,4000 8838 7371 6782",
+   "values": {
+    "CARD": [
+     "4000883873716782",
+     "4193141705864925",
+     "4894811311440243"
+    ],
+    "AADHAAR": [
+     "648347824505",
+     "846288975140"
+    ],
+    "IN_PAN": [
+     "NGCCI0825F",
+     "UEXGA1451Z"
+    ]
+   },
+   "redacted": "6,[CARD],[AADHAAR],[IN_PAN],[CARD],[IN_PAN],[AADHAAR],[CARD]"
+  },
+  {
+   "name": "random 7",
+   "text": "4020146201684932,4072247045585306,4352056174833804,GCKAM0368J,4319829657249207,₹,81926529107260950",
+   "values": {
+    "CARD": [
+     "4020146201684932",
+     "4072247045585306",
+     "4319829657249207",
+     "4352056174833804"
+    ],
+    "IN_PAN": [
+     "GCKAM0368J"
+    ]
+   },
+   "redacted": "[CARD],[CARD],[CARD],[IN_PAN],[CARD],₹,81926529107260950"
+  },
+  {
+   "name": "random 8",
+   "text": "BQYJO9150B_QRMAO1148X",
+   "values": {},
+   "redacted": "BQYJO9150B_QRMAO1148X"
+  },
+  {
+   "name": "random 9",
+   "text": "RBTGZ1219I-537761740937-PIQGT9302E-MMZBW3566V-5521367457-1334 2215 9051 998-hello-4170471874633190-DNYCT8335I",
+   "values": {
+    "CARD": [
+     "4170471874633190"
+    ],
+    "AADHAAR": [
+     "537761740937"
+    ],
+    "IN_PAN": [
+     "DNYCT8335I",
+     "MMZBW3566V",
+     "PIQGT9302E",
+     "RBTGZ1219I"
+    ]
+   },
+   "redacted": "[IN_PAN]-[AADHAAR]-[IN_PAN]-[IN_PAN]-5521367457-1334 2215 9051 998-hello-[CARD]-[IN_PAN]"
+  },
+  {
+   "name": "random 10",
+   "text": "EYRJJ2305N,4651505561304454,KZPHN4508B,4104 2346 8535 6067,₹,3067 9247 0829,9654 4446 3479",
+   "values": {
+    "CARD": [
+     "4104234685356067",
+     "4651505561304454"
+    ],
+    "AADHAAR": [
+     "306792470829",
+     "965444463479"
+    ],
+    "IN_PAN": [
+     "EYRJJ2305N",
+     "KZPHN4508B"
+    ]
+   },
+   "redacted": "[IN_PAN],[CARD],[IN_PAN],[CARD],₹,[AADHAAR],[AADHAAR]"
+  },
+  {
+   "name": "random 11",
+   "text": "522257385504609085 4762 8331 2581 5351 4930666836450747 x 514366764022 LTUTP0002C 67467729371634187 14635906 428171800237",
+   "values": {
+    "CARD": [
+     "4762833125815351",
+     "4930666836450747"
+    ],
+    "AADHAAR": [
+     "428171800237",
+     "514366764022"
+    ],
+    "IN_PAN": [
+     "LTUTP0002C"
+    ]
+   },
+   "redacted": "522257385504609085 [CARD] [CARD] x [AADHAAR] [IN_PAN] 67467729371634187 14635906 [AADHAAR]"
+  },
+  {
+   "name": "random 12",
+   "text": "HYEGH9847A_NZHHU3970P",
+   "values": {},
+   "redacted": "HYEGH9847A_NZHHU3970P"
+  },
+  {
+   "name": "random 13",
+   "text": "hello_YSHAG8164V_263_853705656304",
+   "values": {},
+   "redacted": "hello_YSHAG8164V_263_853705656304"
+  },
+  {
+   "name": "random 14",
+   "text": "934337344190 34983810796384141884",
+   "values": {
+    "AADHAAR": [
+     "934337344190"
+    ]
+   },
+   "redacted": "[AADHAAR] 34983810796384141884"
+  },
+  {
+   "name": "random 15",
+   "text": "8030 9260 0261_16031926507_YIEPX7661B_4655 7210 1415 6187_854610735876_7570 6360 6074_UBFBT5555L_4590 4544 0910 3170_4418618540568_3295539128781070",
+   "values": {},
+   "redacted": "8030 9260 0261_16031926507_YIEPX7661B_4655 7210 1415 6187_854610735876_7570 6360 6074_UBFBT5555L_4590 4544 0910 3170_4418618540568_3295539128781070"
+  },
+  {
+   "name": "random 16",
+   "text": "hello 259320",
+   "values": {},
+   "redacted": "hello 259320"
+  },
+  {
+   "name": "random 17",
+   "text": "₹\n4261149131677230\n879381444948\n4443732332493514\n2640 8597 3\n₹\n370107375049\n303993158275",
+   "values": {
+    "CARD": [
+     "4261149131677230",
+     "4443732332493514"
+    ],
+    "AADHAAR": [
+     "303993158275",
+     "370107375049",
+     "879381444948"
+    ]
+   },
+   "redacted": "₹\n[CARD]\n[AADHAAR]\n[CARD]\n2640 8597 3\n₹\n[AADHAAR]\n[AADHAAR]"
+  },
+  {
+   "name": "random 18",
+   "text": "JDFGB9820X-256529413074-x-KURCU8749C",
+   "values": {
+    "AADHAAR": [
+     "256529413074"
+    ],
+    "IN_PAN": [
+     "JDFGB9820X",
+     "KURCU8749C"
+    ]
+   },
+   "redacted": "[IN_PAN]-[AADHAAR]-x-[IN_PAN]"
+  },
+  {
+   "name": "random 19",
+   "text": "4644604956605367_98592_444339_VKWLY2663E_BDUJC9385T_4822542821167342_2750 9619 2399_77162094776412247971_268265123304_₹_RIKLR5017U_2502 3538 72",
+   "values": {},
+   "redacted": "4644604956605367_98592_444339_VKWLY2663E_BDUJC9385T_4822542821167342_2750 9619 2399_77162094776412247971_268265123304_₹_RIKLR5017U_2502 3538 72"
+  },
+  {
+   "name": "random 20",
+   "text": "961125651785 ₹ BDXHY8380C TXQCA1087T FZMCV3622C 4942 5947 2487 3943 ₹ 750326245620",
+   "values": {
+    "CARD": [
+     "4942594724873943"
+    ],
+    "AADHAAR": [
+     "750326245620",
+     "961125651785"
+    ],
+    "IN_PAN": [
+     "BDXHY8380C",
+     "FZMCV3622C",
+     "TXQCA1087T"
+    ]
+   },
+   "redacted": "[AADHAAR] ₹ [IN_PAN] [IN_PAN] [IN_PAN] [CARD] ₹ [AADHAAR]"
+  },
+  {
+   "name": "random 21",
+   "text": "4788914865465928 4517 3290 4844 9509 FHQJQ5965B 939000095414 x hello 3766536901549091303 4972 2032 7112 4642 BVXTU9477O ₹ 2215 9234",
+   "values": {
+    "CARD": [
+     "4517329048449509",
+     "4788914865465928",
+     "4972203271124642"
+    ],
+    "AADHAAR": [
+     "939000095414"
+    ],
+    "IN_PAN": [
+     "BVXTU9477O",
+     "FHQJQ5965B"
+    ]
+   },
+   "redacted": "[CARD] [CARD] [IN_PAN] [AADHAAR] x hello 3766536901549091303 [CARD] [IN_PAN] ₹ 2215 9234"
+  },
+  {
+   "name": "random 22",
+   "text": "₹",
+   "values": {},
+   "redacted": "₹"
+  },
+  {
+   "name": "random 23",
+   "text": "8694927_₹_₹",
+   "values": {},
+   "redacted": "8694927_₹_₹"
+  },
+  {
+   "name": "random 24",
+   "text": "x-HBXLW8821A-11327827059898",
+   "values": {
+    "IN_PAN": [
+     "HBXLW8821A"
+    ]
+   },
+   "redacted": "x-[IN_PAN]-11327827059898"
+  },
+  {
+   "name": "random 25",
+   "text": "3430 1540 4866_x_4318024332536597",
+   "values": {},
+   "redacted": "3430 1540 4866_x_4318024332536597"
+  },
+  {
+   "name": "random 26",
+   "text": "9197 0152 3209 079\nLSOGZ3472M\n₹\nOEABD2651L\n200201019531\n₹\nWTSJD4039G\n3001 4712 1348",
+   "values": {
+    "AADHAAR": [
+     "200201019531",
+     "300147121348"
+    ],
+    "IN_PAN": [
+     "LSOGZ3472M",
+     "OEABD2651L",
+     "WTSJD4039G"
+    ]
+   },
+   "redacted": "9197 0152 3209 079\n[IN_PAN]\n₹\n[IN_PAN]\n[AADHAAR]\n₹\n[IN_PAN]\n[AADHAAR]"
+  },
+  {
+   "name": "random 27",
+   "text": "SJITQ7800J ₹ UANBL7683W NFWBS4704F 8",
+   "values": {
+    "IN_PAN": [
+     "NFWBS4704F",
+     "SJITQ7800J",
+     "UANBL7683W"
+    ]
+   },
+   "redacted": "[IN_PAN] ₹ [IN_PAN] [IN_PAN] 8"
+  },
+  {
+   "name": "random 28",
+   "text": "4717279584924332",
+   "values": {
+    "CARD": [
+     "4717279584924332"
+    ]
+   },
+   "redacted": "[CARD]"
+  },
+  {
+   "name": "random 29",
+   "text": "MZOBU5351L\nKKXBN0412L\n6468 8263 7280\n₹\n₹\nJIELV9072X\n4277493257383443\nhello\n5598 5235 3415\n3362 2446 4316\nHXMAM7152W",
+   "values": {
+    "CARD": [
+     "4277493257383443"
+    ],
+    "AADHAAR": [
+     "336224464316",
+     "559852353415",
+     "646882637280"
+    ],
+    "IN_PAN": [
+     "HXMAM7152W",
+     "JIELV9072X",
+     "KKXBN0412L",
+     "MZOBU5351L"
+    ]
+   },
+   "redacted": "[IN_PAN]\n[IN_PAN]\n[AADHAAR]\n₹\n₹\n[IN_PAN]\n[CARD]\nhello\n[AADHAAR]\n[AADHAAR]\n[IN_PAN]"
+  },
+  {
+   "name": "random 30",
+   "text": "3\n7768934837186918566\n5217 6541 6369\n667709682503\n6871 6515 9487 632\n4832385197837801\n4856732681950445\n232192390934\nKKSHS4344D\n668367322131",
+   "values": {
+    "CARD": [
+     "4832385197837801",
+     "4856732681950445"
+    ],
+    "AADHAAR": [
+     "521765416369",
+     "667709682503",
+     "668367322131"
+    ],
+    "IN_PAN": [
+     "KKSHS4344D"
+    ]
+   },
+   "redacted": "3\n7768934837186918566\n[AADHAAR]\n[AADHAAR]\n6871 6515 9487 632\n[CARD]\n[CARD]\n232192390934\n[IN_PAN]\n[AADHAAR]"
+  },
+  {
+   "name": "random 31",
+   "text": "953464627047\n4345 7769 1524 6012\nx\n7900 3144 9193\n527523682992\nRXUGG8101W\n371814632774\nhello\n1626 0705 5794 709",
+   "values": {
+    "CARD": [
+     "4345776915246012"
+    ],
+    "AADHAAR": [
+     "371814632774",
+     "527523682992",
+     "790031449193",
+     "953464627047"
+    ],
+    "IN_PAN": [
+     "RXUGG8101W"
+    ]
+   },
+   "redacted": "[AADHAAR]\n[CARD]\nx\n[AADHAAR]\n[AADHAAR]\n[IN_PAN]\n[AADHAAR]\nhello\n1626 0705 5794 709"
+  },
+  {
+   "name": "random 32",
+   "text": "x_4756 6125 0090 5187_6106 3330 0918 642_825155788348_36173883606_hello_4457658485371533_4429106868906413",
+   "values": {},
+   "redacted": "x_4756 6125 0090 5187_6106 3330 0918 642_825155788348_36173883606_hello_4457658485371533_4429106868906413"
+  },
+  {
+   "name": "random 33",
+   "text": "8649 9086 1582 4798 5181,FRLCD2970B,219,4248442605069903,726422565637841645,UKSJO1101A,36539024933104009346,1436 0432 7712 65,QFDAN0078A,ZWFBE7738A",
+   "values": {
+    "CARD": [
+     "4248442605069903",
+     "8649908615824798"
+    ],
+    "IN_PAN": [
+     "FRLCD2970B",
+     "QFDAN0078A",
+     "UKSJO1101A",
+     "ZWFBE7738A"
+    ]
+   },
+   "redacted": "[CARD] 5181,[IN_PAN],219,[CARD],726422565637841645,[IN_PAN],36539024933104009346,1436 0432 7712 65,[IN_PAN],[IN_PAN]"
+  },
+  {
+   "name": "random 34",
+   "text": "HOMGB0523A AQVBM5096J hello 42727815050192334216 ₹ 2998860742392058 3526 7674 9543 4099590294963669 34977165531003319038 2957317815 4446 2904 2924 8751 hello",
+   "values": {
+    "CARD": [
+     "4099590294963669",
+     "4446290429248751"
+    ],
+    "AADHAAR": [
+     "352676749543"
+    ],
+    "IN_PAN": [
+     "AQVBM5096J",
+     "HOMGB0523A"
+    ]
+   },
+   "redacted": "[IN_PAN] [IN_PAN] hello 42727815050192334216 ₹ 2998860742392058 [AADHAAR] [CARD] 34977165531003319038 2957317815 [CARD] hello"
+  },
+  {
+   "name": "random 35",
+   "text": "2325 9699 6209 146_4906 7818 5136 9845_x_29092478906678746_5312 4599 5683_507515712592_INAAG9264P_₹_646179924057_461000857716_₹",
+   "values": {},
+   "redacted": "2325 9699 6209 146_4906 7818 5136 9845_x_29092478906678746_5312 4599 5683_507515712592_INAAG9264P_₹_646179924057_461000857716_₹"
+  },
+  {
+   "name": "random 36",
+   "text": "9253 3204 5080,VBULB1655E,4034 9971 7554 6158,7761729937287,4073 0231 9525,6309,QLIFP1894U",
+   "values": {
+    "CARD": [
+     "4034997175546158"
+    ],
+    "AADHAAR": [
+     "407302319525",
+     "925332045080"
+    ],
+    "IN_PAN": [
+     "QLIFP1894U",
+     "VBULB1655E"
+    ]
+   },
+   "redacted": "[AADHAAR],[IN_PAN],[CARD],7761729937287,[AADHAAR],6309,[IN_PAN]"
+  },
+  {
+   "name": "random 37",
+   "text": "666320494522\n4715771280387410\n4356433164620424\nLNNLA8627J\n7606 3492 2285\n439119742325\n₹\n630186085542",
+   "values": {
+    "CARD": [
+     "4356433164620424",
+     "4715771280387410"
+    ],
+    "AADHAAR": [
+     "439119742325",
+     "630186085542",
+     "666320494522",
+     "760634922285"
+    ],
+    "IN_PAN": [
+     "LNNLA8627J"
+    ]
+   },
+   "redacted": "[AADHAAR]\n[CARD]\n[CARD]\n[IN_PAN]\n[AADHAAR]\n[AADHAAR]\n₹\n[AADHAAR]"
+  },
+  {
+   "name": "random 38",
+   "text": "7025 9905 8785 DSVHY6248S HCTLQ0420Q hello",
+   "values": {
+    "AADHAAR": [
+     "702599058785"
+    ],
+    "IN_PAN": [
+     "DSVHY6248S",
+     "HCTLQ0420Q"
+    ]
+   },
+   "redacted": "[AADHAAR] [IN_PAN] [IN_PAN] hello"
+  },
+  {
+   "name": "random 39",
+   "text": "hello 344800134095 x hello",
+   "values": {
+    "AADHAAR": [
+     "344800134095"
+    ]
+   },
+   "redacted": "hello [AADHAAR] x hello"
+  },
+  {
+   "name": "random 40",
+   "text": "SBDLS8204Y 4111628933297620 YKKTQ0593M UIGHW7136S 4680582536051820 IFRFE6893M",
+   "values": {
+    "CARD": [
+     "4111628933297620",
+     "4680582536051820"
+    ],
+    "IN_PAN": [
+     "IFRFE6893M",
+     "SBDLS8204Y",
+     "UIGHW7136S",
+     "YKKTQ0593M"
+    ]
+   },
+   "redacted": "[IN_PAN] [CARD] [IN_PAN] [IN_PAN] [CARD] [IN_PAN]"
+  },
+  {
+   "name": "random 41",
+   "text": "WQXTI8884Z",
+   "values": {
+    "IN_PAN": [
+     "WQXTI8884Z"
+    ]
+   },
+   "redacted": "[IN_PAN]"
+  },
+  {
+   "name": "random 42",
+   "text": "GNLAJ1852J-4210 9841 7982 7186-669443184799-hello-9203546-4784977403533881-219113019643136188-4235857443400280-PJRPM7207L-NZRCN5521V",
+   "values": {
+    "CARD": [
+     "4210984179827186",
+     "4235857443400280",
+     "4784977403533881"
+    ],
+    "AADHAAR": [
+     "669443184799"
+    ],
+    "IN_PAN": [
+     "GNLAJ1852J",
+     "NZRCN5521V",
+     "PJRPM7207L"
+    ]
+   },
+   "redacted": "[IN_PAN]-[CARD]-[AADHAAR]-hello-9203546-[CARD]-219113019643136188-[CARD]-[IN_PAN]-[IN_PAN]"
+  },
+  {
+   "name": "random 43",
+   "text": "810689176920 937120286 ₹ JLLHJ5782M ₹",
+   "values": {
+    "AADHAAR": [
+     "810689176920"
+    ],
+    "IN_PAN": [
+     "JLLHJ5782M"
+    ]
+   },
+   "redacted": "[AADHAAR] 937120286 ₹ [IN_PAN] ₹"
+  },
+  {
+   "name": "random 44",
+   "text": "5276126937720 6269 6931 5592 736000497480 4896 8866 7509 5708 NCJJU9196S 5676 7995 8128 4551482145862848 hello hello 63092 ₹ JZQAW6740A",
+   "values": {
+    "CARD": [
+     "4551482145862848",
+     "4896886675095708"
+    ],
+    "AADHAAR": [
+     "567679958128",
+     "626969315592",
+     "736000497480"
+    ],
+    "IN_PAN": [
+     "JZQAW6740A",
+     "NCJJU9196S"
+    ]
+   },
+   "redacted": "5276126937720 [AADHAAR] [AADHAAR] [CARD] [IN_PAN] [AADHAAR] [CARD] hello hello 63092 ₹ [IN_PAN]"
+  },
+  {
+   "name": "random 45",
+   "text": "989488293695,DNNAD1247F,x,11992233183931713689",
+   "values": {
+    "AADHAAR": [
+     "989488293695"
+    ],
+    "IN_PAN": [
+     "DNNAD1247F"
+    ]
+   },
+   "redacted": "[AADHAAR],[IN_PAN],x,11992233183931713689"
+  },
+  {
+   "name": "random 46",
+   "text": "742041915375-x-BXPAO0894T-5302 9250 7462-x-248-7627635659769745295-4670312256204686-4158 6561 1658 3635-1479 5262 57-35-IESBG4418R",
+   "values": {
+    "CARD": [
+     "4158656116583635",
+     "4670312256204686"
+    ],
+    "AADHAAR": [
+     "530292507462",
+     "742041915375"
+    ],
+    "IN_PAN": [
+     "BXPAO0894T",
+     "IESBG4418R"
+    ]
+   },
+   "redacted": "[AADHAAR]-x-[IN_PAN]-[AADHAAR]-x-248-7627635659769745295-[CARD]-[CARD]-1479 5262 57-35-[IN_PAN]"
+  },
+  {
+   "name": "random 47",
+   "text": "hello\n4783372497958361\n₹\n4181 8460 9242\nKCEFK3085V\nBXUGG1079W\n4134264567242055\n4607365124149309\n77\n8342 6084 2938\nx",
+   "values": {
+    "CARD": [
+     "4134264567242055",
+     "4607365124149309",
+     "4783372497958361"
+    ],
+    "AADHAAR": [
+     "418184609242",
+     "834260842938"
+    ],
+    "IN_PAN": [
+     "BXUGG1079W",
+     "KCEFK3085V"
+    ]
+   },
+   "redacted": "hello\n[CARD]\n₹\n[AADHAAR]\n[IN_PAN]\n[IN_PAN]\n[CARD]\n[CARD]\n77\n[AADHAAR]\nx"
+  },
+  {
+   "name": "random 48",
+   "text": "₹",
+   "values": {},
+   "redacted": "₹"
+  },
+  {
+   "name": "random 49",
+   "text": "AIUHX1411N_40966541393101615699_hello_4675878036827306",
+   "values": {},
+   "redacted": "AIUHX1411N_40966541393101615699_hello_4675878036827306"
+  },
+  {
+   "name": "random 50",
+   "text": "4384 3025 5615 622773308728 4422 9935 1862 2970 1920 626 4057 3004 4314 7127",
+   "values": {
+    "CARD": [
+     "4057300443147127",
+     "4422993518622970"
+    ],
+    "AADHAAR": [
+     "438430255615",
+     "622773308728"
+    ]
+   },
+   "redacted": "[AADHAAR] [AADHAAR] [CARD] 1920 626 [CARD]"
+  },
+  {
+   "name": "random 51",
+   "text": "765-4941767385051493-4312006245282142-x-678748-4535 2854 3001 9607-967249912326-961077335005",
+   "values": {
+    "CARD": [
+     "4312006245282142",
+     "4535285430019607",
+     "4941767385051493"
+    ],
+    "AADHAAR": [
+     "961077335005",
+     "967249912326"
+    ]
+   },
+   "redacted": "765-[CARD]-[CARD]-x-678748-[CARD]-[AADHAAR]-[AADHAAR]"
+  },
+  {
+   "name": "random 52",
+   "text": "LRVCM4845A\n6421357576530554788\nhello\n555\n4876826991059495\nx",
+   "values": {
+    "CARD": [
+     "4876826991059495"
+    ],
+    "IN_PAN": [
+     "LRVCM4845A"
+    ]
+   },
+   "redacted": "[IN_PAN]\n6421357576530554788\nhello\n555\n[CARD]\nx"
+  },
+  {
+   "name": "random 53",
+   "text": "₹,WFTBE9487L,₹,2642 6924 5268,x,122678863",
+   "values": {
+    "AADHAAR": [
+     "264269245268"
+    ],
+    "IN_PAN": [
+     "WFTBE9487L"
+    ]
+   },
+   "redacted": "₹,[IN_PAN],₹,[AADHAAR],x,122678863"
+  },
+  {
+   "name": "random 54",
+   "text": "FVQFQ4121W\n7435 9473\n7264 2211\n₹\nTXOJV1203Z\n65946\n₹\nQYNLV6421R\n5971 2590 6309",
+   "values": {
+    "AADHAAR": [
+     "597125906309"
+    ],
+    "IN_PAN": [
+     "FVQFQ4121W",
+     "QYNLV6421R",
+     "TXOJV1203Z"
+    ]
+   },
+   "redacted": "[IN_PAN]\n7435 9473\n7264 2211\n₹\n[IN_PAN]\n65946\n₹\n[IN_PAN]\n[AADHAAR]"
+  },
+  {
+   "name": "random 55",
+   "text": "819391525504,4135 8857 0951 5856",
+   "values": {
+    "CARD": [
+     "4135885709515856"
+    ],
+    "AADHAAR": [
+     "819391525504"
+    ]
+   },
+   "redacted": "[AADHAAR],[CARD]"
+  },
+  {
+   "name": "random 56",
+   "text": "4370971071142281-4629484700527871-UAETM7794F-1333 6603 4853 0-4583 4299 0325 7598",
+   "values": {
+    "CARD": [
+     "4370971071142281",
+     "4583429903257598",
+     "4629484700527871"
+    ],
+    "IN_PAN": [
+     "UAETM7794F"
+    ]
+   },
+   "redacted": "[CARD]-[CARD]-[IN_PAN]-1333 6603 4853 0-[CARD]"
+  },
+  {
+   "name": "random 57",
+   "text": "237902246412\nx\n4998920813691545\n4145 5835 8655\nSRWLQ6017H\n722307676944",
+   "values": {
+    "CARD": [
+     "4998920813691545"
+    ],
+    "AADHAAR": [
+     "237902246412",
+     "414558358655",
+     "722307676944"
+    ],
+    "IN_PAN": [
+     "SRWLQ6017H"
+    ]
+   },
+   "redacted": "[AADHAAR]\nx\n[CARD]\n[AADHAAR]\n[IN_PAN]\n[AADHAAR]"
+  },
+  {
+   "name": "random 58",
+   "text": "₹-4139192495756174-4244 8024 3030 6735-x-₹-FTZTB1299C-x-234805035509-5943377382035-2601 9579 6474-AIRHB6801T-4210232815565897",
+   "values": {
+    "CARD": [
+     "4139192495756174",
+     "4210232815565897",
+     "4244802430306735"
+    ],
+    "AADHAAR": [
+     "234805035509",
+     "260195796474"
+    ],
+    "IN_PAN": [
+     "AIRHB6801T",
+     "FTZTB1299C"
+    ]
+   },
+   "redacted": "₹-[CARD]-[CARD]-x-₹-[IN_PAN]-x-[AADHAAR]-5943377382035-[AADHAAR]-[IN_PAN]-[CARD]"
+  },
+  {
+   "name": "random 59",
+   "text": "4878458842408719",
+   "values": {
+    "CARD": [
+     "4878458842408719"
+    ]
+   },
+   "redacted": "[CARD]"
+  }
+ ]
+}

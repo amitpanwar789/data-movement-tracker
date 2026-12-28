@@ -5,11 +5,11 @@
   "required": ["schema_version", "event_id", "source", "action", "occurred_at", "actor", "resource", "copy_source", "prompt"],
   "properties": {
     "schema_version": { "const": 1 },
-    "event_id": { "type": "string", "pattern": "^(s3|ai):.+" },
+    "event_id": { "type": "string", "pattern": "^(s3|ai):.+", "maxLength": 200 },
     "source": { "enum": ["aws_s3", "ai_gateway"] },
     "action": { "enum": ["OBJECT_UPLOADED", "OBJECT_READ", "OBJECT_COPIED", "OBJECT_DELETED", "PROMPT_SUBMITTED"] },
     "occurred_at": { "type": "string", "format": "date-time" },
-    "actor": { "type": "object", "required": ["raw_id"], "properties": { "raw_id": { "type": "string", "minLength": 1 } } },
+    "actor": { "type": "object", "required": ["raw_id"], "properties": { "raw_id": { "type": "string", "minLength": 1, "maxLength": 2048 } } },
     "resource": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/object" }] },
     "copy_source": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/object" }] },
     "prompt": {
@@ -30,7 +30,10 @@
               "fingerprints": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
             }
           } }
-        }
+        },
+        "if": { "properties": { "decision": { "const": "ALLOW" } } },
+        "then": { "properties": { "policy_id": { "type": "null" } } },
+        "else": { "properties": { "policy_id": { "type": "string" } } }
       }]
     }
   },
@@ -47,6 +50,6 @@
   "$defs": { "object": {
     "type": "object",
     "required": ["bucket", "key", "version_id"],
-    "properties": { "bucket": { "type": "string", "minLength": 1 }, "key": { "type": "string", "minLength": 1 }, "version_id": { "type": ["string", "null"] } }
+    "properties": { "bucket": { "type": "string", "minLength": 1, "maxLength": 255 }, "key": { "type": "string", "minLength": 1, "maxLength": 1024 }, "version_id": { "type": ["string", "null"], "maxLength": 1024 } }
   } }
 }

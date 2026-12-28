@@ -1,0 +1,35 @@
+server:
+  port: 8080
+
+spring:
+  application.name: processor
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:15432/tracker}
+    username: ${DB_USER:tracker}
+    password: ${DB_PASSWORD:tracker}
+    # Postgres error details quote column values, which must not reach the logs.
+    hikari.data-source-properties.logServerErrorDetail: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
+    consumer:
+      group-id: ${KAFKA_GROUP:processor}
+      auto-offset-reset: earliest
+      properties:
+        allow.auto.create.topics: false
+        # Notice a topic created after startup within seconds instead of 5 minutes.
+        metadata.max.age.ms: 5000
+    listener:
+      # Commit each offset once the listener method, and so its transaction, has finished.
+      ack-mode: record
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+
+tracker:
+  kafka-topic: ${KAFKA_TOPIC:activity.v1}
+  objects-dir: ${OBJECTS_DIR:../runtime/objects}
+  config-dir: ${CONFIG_DIR:../config}
+  fingerprint-key: ${FINGERPRINT_KEY:}
+  lineage:
+    window-hours: ${LINEAGE_WINDOW_HOURS:24}
+    min-shared: ${LINEAGE_MIN_SHARED:10}
+    min-containment: ${LINEAGE_MIN_CONTAINMENT:0.5}

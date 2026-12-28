@@ -1,6 +1,6 @@
 # Data Movement Tracker: High-Level Design (POC)
 
-**Status:** implemented in local mode (M0 to M3). AWS mode (M4) is not built. Shared ports and settings are in `contracts/runtime.md`.
+**Status:** implemented in local mode (M0 to M3), with failure handling (section 12) added after the POC. AWS mode (M4) is not built. Shared ports and settings are in `contracts/runtime.md`.
 
 ## 1. Goal
 
@@ -20,8 +20,8 @@ We never see Y's laptop. We see the download, then compare what comes back with 
 - Two policies: PANs in a prompt, and a sensitive file in a public bucket
 - REST API to read events, artifacts, lineage and alerts
 
-### Out of scope for the POC (see section 12)
-Retries and backoff, dead-letter topic, crash recovery tests, load tests, metrics dashboards, Kubernetes, UI, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
+### Out of scope for the POC (see section 13)
+Load tests, metrics dashboards, Kubernetes, UI, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
 
 Do not build these early. Section 5 lists the few design choices that must be right now because they are costly to change later.
 
@@ -79,7 +79,7 @@ For a download, it stores a read record and updates lineage. For a delete, it ma
 These are fixed before component work starts. Agents must not change them without the owner's approval. In the repo they live in `contracts/`.
 
 ### 4.1 Kafka
-- Topic: `activity.v1`, one partition for the POC
+- Topic: `activity.v1`, one partition for the POC. Dead letters: `activity.v1.dlq`
 - Key: `resource.bucket + "/" + resource.key` for S3, `actor.raw_id` for prompts
 - Value: JSON, UTF-8, as below. Consumers ignore unknown fields.
 
@@ -450,8 +450,8 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 
 - **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
 - **Skip** files over 10 MB or with an extension other than `.csv`, `.json` or `.txt`; set `scan_status` to `SKIPPED`.
-- **Failed fetch or scan:** save the artifact as `FAILED`, log it and continue. Retries come later.
-- **Unreadable Kafka message:** log its offset without its content, and continue.
+- **Failed fetch or scan:** save the artifact as `FAILED`, continue, and scan again later (section 12).
+- **Unreadable Kafka message:** move it to the dead-letter topic, log its offset without its content, and continue.
 - **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
 
 ## 9. Repository layout
@@ -510,17 +510,42 @@ These are the end-to-end tests. They live in `e2e/`.
 
 Also check that no raw test PII appears in Kafka messages, Postgres or service logs.
 
-## 12. After the POC
+## 12. Failure handling
 
-Build in this order:
-1. Retries with backoff, and a dead-letter topic
-2. Crash test: kill each service mid-run and show that no events are lost
-3. Metrics, Grafana dashboard and k6 load test
-4. Bulk-download policy, and detecting when a bucket becomes public
-5. Multipart uploads, multiple parents and streaming AI responses
-6. Kubernetes
+**The guarantee:** events are delivered at least once and applied exactly once. Each step confirms its input only after its output is safe, so a crash causes a repeat and never a loss. Repeats are ignored by event ID.
 
-## 13. AWS setup for M4
+| Failure | What happens |
+|---|---|
+| A service crashes | Docker restarts it. The connector sends its files again; the processor continues from its last committed offset. |
+| Postgres is down | The processor retries the same event, waiting 1 to 10 seconds, until it works. Later events wait in Kafka. |
+| Kafka is down | The connector retries the same file. The gateway answers 503 and sends nothing to the AI provider. |
+| A message is invalid | It goes to `activity.v1.dlq` at once. |
+| A message fails for another reason that is not an outage | It is tried 4 times, then goes to `activity.v1.dlq`. |
+| The dead-letter topic is unavailable | The message stays on the main topic and is tried again. |
+| A file cannot be fetched | The event is stored with scan status `FAILED`. The scan is retried after 5 seconds, then less and less often, at most hourly, until it works. When it works, the missing alert and links are added. |
+| The Kafka consumer stops for ever | The processor exits, so that Docker starts a new one. |
+
+**Outage or bad message?** This decision matters most. If an outage counted as a bad message, a short database problem would empty the topic into the dead-letter topic. If a bad message counted as an outage, it would block the topic for ever. So only database errors caused by the data itself (SQLState classes 22, 23 and 54) count as the message's fault, and every other database error counts as an outage.
+
+**One writer at a time.** Every write transaction takes one Postgres lock. Scan retries run next to the Kafka consumer; without the lock, a file and the read of that file, stored at the same moment, would not see each other and would never be linked. This limits write speed, which is acceptable with one partition. To scale out, replace it with a lock per person or per file.
+
+**What this does not cover**
+- Kafka and Postgres each run as one copy on one machine. If its disk is lost, the data is lost. In production, use three Kafka brokers (`min.insync.replicas=2`; producers already wait for all replicas) and a replicated Postgres.
+- Kafka keeps events for 7 days, so the processor must not be down for longer.
+- If Postgres accepts a query and then never answers, the processor waits 5 minutes before it retries.
+- While Postgres is down, or a very large file is scanned (about 40 seconds for 900,000 PANs), later events wait.
+- After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
+- Docker does not restart a service that is only unhealthy. Kubernetes would.
+
+## 13. Next steps
+
+1. AWS mode (M4)
+2. Metrics, Grafana dashboard and k6 load test
+3. Bulk-download policy, and detecting when a bucket becomes public
+4. Multipart uploads, multiple parents and streaming AI responses
+5. Kubernetes
+
+## 14. AWS setup for M4
 
 - Create a **billing alert first**. CloudTrail S3 data events and S3 storage can cost money, so check current pricing.
 - Enable CloudTrail S3 data events, read and write, for the demo buckets only.

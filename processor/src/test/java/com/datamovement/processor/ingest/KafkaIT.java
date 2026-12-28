@@ -5,13 +5,28 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.datamovement.processor.IntegrationTest;
+import com.datamovement.processor.ReplayDeadLetters;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AlterConfigOp;
+import org.apache.kafka.clients.admin.ConfigEntry;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.admin.RecordsToDelete;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.config.ConfigResource;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,13 +42,17 @@ class KafkaIT extends IntegrationTest {
     private static final String TOPIC = "activity.v1";
 
     @Autowired
-    private KafkaTemplate<String, String> kafka;
+    private KafkaTemplate<byte[], byte[]> kafka;
     @Autowired
     private KafkaAdmin kafkaAdmin;
 
     /** Returns the offset of the message. */
     private long send(String message) {
-        return kafka.send(TOPIC, "key", message).join().getRecordMetadata().offset();
+        return send(TOPIC, message == null ? null : message.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private long send(String topic, byte[] value) {
+        return kafka.send(topic, "key".getBytes(StandardCharsets.UTF_8), value).join().getRecordMetadata().offset();
     }
 
     /** The offset the processor would continue from after a restart. */
@@ -49,7 +68,7 @@ class KafkaIT extends IntegrationTest {
     }
 
     private void awaitDone(long offset) {
-        await().atMost(Duration.ofSeconds(30)).until(() -> committedOffset() == offset + 1);
+        await().atMost(Duration.ofSeconds(60)).until(() -> committedOffset() == offset + 1);
     }
 
     private List<String> eventIds() {
@@ -80,34 +99,166 @@ class KafkaIT extends IntegrationTest {
         assertThat(links()).isEqualTo(Map.of("ai:p", "s3:up PII_OVERLAP PROBABLE"));
     }
 
+    /** Dead letters whose source is one of these offsets on the main topic: source offset to "reason value". */
+    private Map<Long, String> deadLetters(Long... offsets) {
+        Map<String, Object> config = new HashMap<>(kafkaAdmin.getConfigurationProperties());
+        config.put("group.id", "test-" + UUID.randomUUID());
+        config.put("auto.offset.reset", "earliest");
+        Map<Long, String> found = new TreeMap<>();
+        try (var consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(TOPIC + ".dlq"));
+            await().atMost(Duration.ofSeconds(20)).until(() -> {
+                consumer.poll(Duration.ofMillis(200)).forEach(message -> {
+                    if (message.headers().lastHeader("dlq-source") == null) {
+                        return; // written by the replay test
+                    }
+                    String source = header(message, "dlq-source");
+                    long offset = Long.parseLong(source.substring(source.indexOf('@') + 1));
+                    if (List.of(offsets).contains(offset)) {
+                        assertThat(found.put(offset, header(message, "dlq-reason") + " " + message.value())).isNull();
+                    }
+                });
+                return found.size() == offsets.length;
+            });
+        }
+        return found;
+    }
+
+    private static String header(ConsumerRecord<String, String> message, String name) {
+        return new String(message.headers().lastHeader(name).value(), StandardCharsets.UTF_8);
+    }
+
     @Test
-    void skipsUnreadableMessages(CapturedOutput output) {
-        long bad = send("{\"text\": \"ABCPE0042F\", oops");
-        long invalid = send("{\"event_id\": \"ABCPE0043F\"}");
-        kafka.send(TOPIC, "key", null).join();
+    void movesUnreadableMessagesToTheDeadLetterTopic(CapturedOutput output) {
+        String broken = "{\"text\": \"ABCPE0042F\", oops";
+        String incomplete = "{\"event_id\": \"ABCPE0043F\"}";
+        long first = send(broken);
+        long second = send(incomplete);
+        long empty = send(null);
         awaitDone(send(cleanPrompt("ai:good")));
 
         assertThat(eventIds()).containsExactly("ai:good");
-        assertThat(output).contains("Skipped invalid message at offset " + bad)
-                .contains("Skipped invalid message at offset " + invalid)
+        assertThat(deadLetters(first, second, empty)).isEqualTo(Map.of(
+                first, "InvalidEventException " + broken,
+                second, "InvalidEventException " + incomplete,
+                empty, "InvalidEventException null"));
+        assertThat(output).contains("Moved message at offset " + first)
                 .doesNotContain("ABCPE0042F").doesNotContain("ABCPE0043F");
     }
 
     /** All of these are valid JSON that match the schema, but Postgres cannot store them. */
     @Test
-    void skipsMessagesThatPostgresCannotStore(CapturedOutput output) {
+    void movesMessagesThatPostgresCannotStoreToTheDeadLetterTopic(CapturedOutput output) {
         String nul = "\\u0000";
-        long first = send(cleanPrompt("ai:nul").replace("Summarise [IN_PAN]", "ABCPE0044F" + nul));
-        send(cleanPrompt("ai:unknown").replace("\"schema_version\"", "\"extra\":\"ABCPE0044F" + nul + "\",\"schema_version\""));
-        send(cleanPrompt("ai:surrogate").replace("Summarise [IN_PAN]", "ABCPE0044F\\ud800"));
-        send(cleanPrompt("ai:idx").replace("ai:idx", "ai:ABCPE0044F" + nul));
-        send(read("s3:long", "xena", 1, "prod-data/" + "\u20b9".repeat(1000), null));
-        send(read("s3:nul", "xena", 1, "prod-data/KEY", null).replace("KEY", "ABCPE0044F" + nul));
+        List<Long> bad = List.of(
+                send(cleanPrompt("ai:nul").replace("Summarise [IN_PAN]", "ABCPE0044F" + nul)),
+                send(cleanPrompt("ai:unknown").replace("\"schema_version\"", "\"extra\":\"ABCPE0044F" + nul + "\",\"schema_version\"")),
+                send(cleanPrompt("ai:surrogate").replace("Summarise [IN_PAN]", "ABCPE0044F\\ud800")),
+                send(cleanPrompt("ai:idx").replace("ai:idx", "ai:ABCPE0044F" + nul)),
+                send(read("s3:long", "xena", 1, "prod-data/" + "\u20b9".repeat(1000), null)),
+                send(read("s3:nul", "xena", 1, "prod-data/KEY", null).replace("KEY", "ABCPE0044F" + nul)));
         awaitDone(send(cleanPrompt("ai:good")));
 
         assertThat(eventIds()).containsExactly("ai:good");
-        assertThat(output).contains("Skipped message that the database cannot store at offset " + first)
-                .doesNotContain("ABCPE0044F");
+        assertThat(deadLetters(bad.toArray(Long[]::new))).hasSize(bad.size());
+        // Moving a message must never put its content in the logs.
+        assertThat(output).contains("SQLState 22P05").doesNotContain("ABCPE0044F");
+    }
+
+    /** If the dead-letter topic is unavailable too, the message must stay on the main topic. */
+    @Test
+    void keepsTheMessageWhileTheDeadLetterTopicRefusesIt(CapturedOutput output) throws Exception {
+        awaitDone(send(cleanPrompt("ai:before")));
+        long committed = committedOffset();
+        long bad;
+        long last;
+        setDeadLetterMaxBytes("10");
+        try {
+            bad = send("not json: ABCPE0045F");
+            last = send(cleanPrompt("ai:after"));
+            Thread.sleep(4000);
+            assertThat(committedOffset()).isEqualTo(committed);
+        } finally {
+            setDeadLetterMaxBytes("1048588");
+        }
+        awaitDone(last);
+
+        assertThat(deadLetters(bad)).hasSize(1);
+        assertThat(eventIds()).containsExactly("ai:after", "ai:before");
+        assertThat(output).contains("RecordTooLargeException").doesNotContain("ABCPE0045F");
+    }
+
+    private long deadLetterCount() {
+        TopicPartition letters = new TopicPartition(TOPIC + ".dlq", 0);
+        try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
+            return admin.listOffsets(Map.of(letters, OffsetSpec.latest())).partitionResult(letters).get().offset();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Read as text, each of these bytes would become three, and the copy would be too large to move. */
+    @Test
+    void movesALargeBinaryMessageUnchanged() {
+        byte[] binary = new byte[900_000];
+        Arrays.fill(binary, (byte) 0xff);
+        long before = deadLetterCount();
+        send(TOPIC, binary);
+        awaitDone(send(cleanPrompt("ai:good")));
+
+        assertThat(eventIds()).containsExactly("ai:good");
+        assertThat(deadLetterCount()).isEqualTo(before + 1);
+        Map<String, Object> config = new HashMap<>(kafkaAdmin.getConfigurationProperties());
+        try (var consumer = new KafkaConsumer<>(config, new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
+            TopicPartition letters = new TopicPartition(TOPIC + ".dlq", 0);
+            consumer.assign(List.of(letters));
+            consumer.seek(letters, before);
+            assertThat(consumer.poll(Duration.ofSeconds(20)).iterator().next().value()).isEqualTo(binary);
+        }
+    }
+
+    @Test
+    void replaysEachDeadLetterOnceEvenIfSomeWereDeleted() throws Exception {
+        String brokers = String.valueOf(kafkaAdmin.getConfigurationProperties().get("bootstrap.servers"))
+                .replaceAll("[\\[\\]]", "");
+        ReplayDeadLetters.replay(brokers, TOPIC); // whatever other tests left behind
+        awaitIdle();
+        ReplayDeadLetters.replay(brokers, TOPIC);
+        awaitIdle();
+        jdbc.sql("TRUNCATE events CASCADE").update();
+
+        long deleted = sendDeadLetter(cleanPrompt("ai:deleted"));
+        // Written over several lines, as a person might after editing it by hand.
+        sendDeadLetter(cleanPrompt("ai:one").replace(",", ",\n"));
+        sendDeadLetter("still bad");
+        sendDeadLetter(cleanPrompt("ai:two"));
+        try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
+            admin.deleteRecords(Map.of(new TopicPartition(TOPIC + ".dlq", 0), RecordsToDelete.beforeOffset(deleted + 1)))
+                    .all().get();
+        }
+
+        assertThat(ReplayDeadLetters.replay(brokers, TOPIC)).isEqualTo(new ReplayDeadLetters.Result(3, 0));
+        awaitIdle();
+        assertThat(eventIds()).containsExactly("ai:idle", "ai:one", "ai:two");
+        assertThat(ReplayDeadLetters.replay(brokers, TOPIC)).as("only the one that came back").isEqualTo(new ReplayDeadLetters.Result(1, 0));
+        awaitIdle();
+    }
+
+    private long sendDeadLetter(String message) {
+        return send(TOPIC + ".dlq", message.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Waits until everything sent so far has been handled. */
+    private void awaitIdle() {
+        awaitDone(send(cleanPrompt("ai:idle")));
+    }
+
+    private void setDeadLetterMaxBytes(String bytes) throws Exception {
+        try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
+            admin.incrementalAlterConfigs(Map.of(new ConfigResource(ConfigResource.Type.TOPIC, TOPIC + ".dlq"),
+                    List.of(new AlterConfigOp(new ConfigEntry("max.message.bytes", bytes), AlterConfigOp.OpType.SET))))
+                    .all().get();
+        }
     }
 
     @Test
@@ -122,6 +273,7 @@ class KafkaIT extends IntegrationTest {
     void retriesUntilTheDatabaseWorksAndBlocksLaterMessages(CapturedOutput output) throws InterruptedException {
         awaitDone(send(cleanPrompt("ai:before")));
         long committed = committedOffset();
+        long letters = deadLetterCount();
 
         // The last insert for a prompt fails, so this also shows that nothing is half stored.
         jdbc.sql("ALTER TABLE alerts RENAME TO alerts_away").update();
@@ -130,15 +282,17 @@ class KafkaIT extends IntegrationTest {
         try {
             blocked = send(prompt("ai:1", 2, "BLOCK", "pan-in-prompt", pans(0, 5)));
             last = send(cleanPrompt("ai:2"));
-            Thread.sleep(3000);
+            // Longer than the few attempts a bad message gets, so an outage treated as one is noticed.
+            Thread.sleep(8000);
             assertThat(committedOffset()).isEqualTo(committed);
+            assertThat(deadLetterCount()).isEqualTo(letters);
             assertThat(eventIds()).containsExactly("ai:before");
         } finally {
             jdbc.sql("ALTER TABLE alerts_away RENAME TO alerts").update();
         }
         awaitDone(last);
 
-        assertThat(output).contains("Retrying offset " + blocked).contains("SQLState 42P01");
+        assertThat(output).contains("failed at offset " + blocked).contains("SQLState 42P01");
         assertThat(eventIds()).containsExactly("ai:1", "ai:2", "ai:before");
         assertThat(count("alerts")).isEqualTo(1);
     }

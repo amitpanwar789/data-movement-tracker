@@ -69,6 +69,36 @@ Matching uses keyed hashes (HMAC-SHA256). Raw values are never stored in Kafka, 
 
 **Events arrive late.** A prompt is recorded at once, but CloudTrail usually reports a download minutes later. So every new event recalculates the links it could affect, and the final graph does not depend on arrival order. A test runs each of three scenarios in all 120 orders.
 
+## When something breaks
+
+Events are delivered at least once and applied exactly once. Each step confirms its input only after its output is safe, so a crash causes a repeat, never a loss, and repeats are ignored by event ID.
+
+| Failure | What happens |
+|---|---|
+| A service crashes | Docker restarts it and it continues where it stopped |
+| Postgres is down | Events wait in Kafka and are retried until it is back |
+| Kafka is down | The connector retries; the gateway answers 503 and sends nothing to the AI provider |
+| A message can never be processed | It moves to a dead-letter topic, so it does not block the others |
+| A file cannot be fetched | The scan is retried until it works; the missing alert and links are then added |
+
+See it happen. This kills and stops the real containers, and takes about five minutes:
+
+```bash
+make failures
+```
+
+List dead letters, and process them again after fixing the cause:
+
+```bash
+make dlq
+```
+
+```bash
+make replay-dlq
+```
+
+Kafka and Postgres run as single copies on your machine, so this protects against crashes but not against losing the disk. [Section 12 of the design](docs/HLD.md#12-failure-handling) has the details.
+
 ## Design choices
 
 - **Fail closed:** if a prompt cannot be scanned or recorded, it is not sent.
@@ -87,7 +117,7 @@ make test
 make e2e
 ```
 
-`make test` needs Go 1.27, Java 21, Maven, a C compiler (for Go's race detector) and Docker. `make e2e` needs only Docker and Python. Without `make`, copy the commands from the `Makefile`.
+`make test` needs Go 1.27, Java 21, Maven, a C compiler (for Go's race detector) and Docker. `make e2e` and `make failures` need only Docker and Python. Without `make`, copy the commands from the `Makefile`.
 
 Stop everything and delete the stored data:
 
@@ -100,6 +130,6 @@ docker compose down -v
 - Encrypted, masked or screenshotted data cannot be matched.
 - Only prompts sent through the gateway are seen, not the ChatGPT website.
 - CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers.
-- No login on the API, no retries for failed file scans, no load testing yet.
+- No login on the API and no load testing yet.
 
 The full design, more limits and next steps are in [docs/HLD.md](docs/HLD.md).

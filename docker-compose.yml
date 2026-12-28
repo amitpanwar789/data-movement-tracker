@@ -1,16 +1,22 @@
 name: data-movement-tracker
 
+# "restart" brings a crashed service back. The named volumes keep data when containers are replaced;
+# "docker compose down -v" deletes them.
+
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment: { POSTGRES_DB: tracker, POSTGRES_USER: tracker, POSTGRES_PASSWORD: tracker }
     ports: ["127.0.0.1:15432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tracker -d tracker"]
       interval: 2s
       retries: 30
 
   kafka:
+    restart: unless-stopped
     image: apache/kafka:4.4.0
     environment:
       KAFKA_NODE_ID: 1
@@ -24,8 +30,10 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     ports: ["127.0.0.1:9092:9092"]
+    volumes: ["kafka-data:/var/lib/kafka/data"]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null"]
       interval: 5s
@@ -34,10 +42,19 @@ services:
 
   create-topic:
     image: apache/kafka:4.4.0
-    command: /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic activity.v1 --partitions 1
+    restart: on-failure
+    # Dead letters are kept until someone deletes them, and may be slightly larger than the original.
+    command:
+      - sh
+      - -ec
+      - |
+        create="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 1"
+        $$create --topic activity.v1
+        $$create --topic activity.v1.dlq --config retention.ms=-1 --config max.message.bytes=2097152
     depends_on: { kafka: { condition: service_healthy } }
 
   processor:
+    restart: unless-stopped
     build: ./processor
     environment:
       KAFKA_BROKERS: kafka:19092
@@ -56,6 +73,7 @@ services:
       retries: 40
 
   ai-gateway:
+    restart: unless-stopped
     build: ./ai-gateway
     environment:
       KAFKA_BROKERS: kafka:19092
@@ -74,6 +92,7 @@ services:
       retries: 20
 
   fake-ai:
+    restart: unless-stopped
     build: ./fake-ai
     ports: ["127.0.0.1:8082:8082"]
     healthcheck:
@@ -82,9 +101,14 @@ services:
       retries: 20
 
   s3-connector:
+    restart: unless-stopped
     build: ./s3-connector
     environment:
       KAFKA_BROKERS: kafka:19092
       INBOX_DIR: /inbox
     volumes: ["./runtime/inbox:/inbox:ro"]
     depends_on: { create-topic: { condition: service_completed_successfully } }
+
+volumes:
+  postgres-data:
+  kafka-data:

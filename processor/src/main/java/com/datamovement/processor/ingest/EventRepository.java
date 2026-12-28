@@ -1,6 +1,7 @@
 package com.datamovement.processor.ingest;
 
 import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
+import com.datamovement.processor.TrackerProperties;
 import com.datamovement.processor.scan.Finding;
 import com.datamovement.processor.scan.ScanResult;
 import java.util.Optional;
@@ -14,10 +15,23 @@ public class EventRepository {
 
     private static final ObjectRef NONE = new ObjectRef(null, null, null);
 
-    private final JdbcClient jdbc;
+    /** A file whose content could not be fetched yet. */
+    record FailedScan(UUID id, String eventId, String bucket, String objectKey, String versionId) {}
 
-    public EventRepository(JdbcClient jdbc) {
+    private final JdbcClient jdbc;
+    private final int scanRetrySeconds;
+
+    public EventRepository(JdbcClient jdbc, TrackerProperties properties) {
         this.jdbc = jdbc;
+        this.scanRetrySeconds = properties.scanRetrySeconds();
+    }
+
+    /**
+     * Lets one transaction at a time change the data. Without it, a file and the read of that file,
+     * stored at the same moment, would not see each other and the link between them would never be made.
+     */
+    void lockWrites() {
+        jdbc.sql("SELECT pg_advisory_xact_lock(1)").query(row -> {});
     }
 
     /** Returns false if the event was already stored. */
@@ -57,9 +71,11 @@ public class EventRepository {
         ObjectRef source = event.copySource() == null ? NONE : event.copySource();
         int inserted = jdbc.sql("""
                 INSERT INTO artifacts (id, kind, event_id, person_id, created_at, bucket, object_key, version_id,
-                                       copy_source_bucket, copy_source_key, copy_source_version, sha256, scan_status)
+                                       copy_source_bucket, copy_source_key, copy_source_version, sha256, scan_status,
+                                       next_scan_at)
                 VALUES (:id, :kind, :eventId, :personId, :createdAt, :bucket, :key, :versionId,
-                        :sourceBucket, :sourceKey, :sourceVersion, :sha256, :scanStatus)
+                        :sourceBucket, :sourceKey, :sourceVersion, :sha256, :scanStatus,
+                        CASE WHEN :scanStatus = 'FAILED' THEN now() + make_interval(secs => :retrySeconds) END)
                 ON CONFLICT (bucket, object_key, version_id) DO NOTHING
                 """)
                 .param("id", id)
@@ -75,12 +91,50 @@ public class EventRepository {
                 .param("sourceVersion", source.versionId())
                 .param("sha256", scan.sha256())
                 .param("scanStatus", scan.status().name())
+                .param("retrySeconds", scanRetrySeconds)
                 .update();
         if (inserted == 0) {
             return Optional.empty();
         }
         scan.findings().forEach(finding -> insertFinding(id, finding));
         return Optional.of(id);
+    }
+
+    /**
+     * Picks a failed scan that is due and schedules its next attempt: the wait doubles each time, up to
+     * an hour, and it never gives up. SKIP LOCKED lets several instances work without picking the same file.
+     */
+    Optional<FailedScan> claimFailedScan() {
+        return jdbc.sql("""
+                UPDATE artifacts
+                SET scan_retries = scan_retries + 1,
+                    next_scan_at = now() + make_interval(
+                        secs => least(3600, :retrySeconds * power(2, least(scan_retries + 1, 20))))
+                WHERE id = (SELECT id FROM artifacts
+                            WHERE scan_status = 'FAILED' AND next_scan_at <= now()
+                            ORDER BY next_scan_at LIMIT 1
+                            FOR UPDATE SKIP LOCKED)
+                RETURNING id, event_id, bucket, object_key, version_id
+                """)
+                .param("retrySeconds", scanRetrySeconds)
+                .query(FailedScan.class)
+                .optional();
+    }
+
+    /** Returns false if the file is no longer waiting for a scan. */
+    boolean updateScan(UUID id, ScanResult scan) {
+        int updated = jdbc.sql("""
+                UPDATE artifacts SET sha256 = :sha256, scan_status = :scanStatus, next_scan_at = NULL
+                WHERE id = :id AND scan_status = 'FAILED'
+                """)
+                .param("id", id)
+                .param("sha256", scan.sha256())
+                .param("scanStatus", scan.status().name())
+                .update();
+        if (updated == 1) {
+            scan.findings().forEach(finding -> insertFinding(id, finding));
+        }
+        return updated == 1;
     }
 
     private void insertFinding(UUID artifactId, Finding finding) {

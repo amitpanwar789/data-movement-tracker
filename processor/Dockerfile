@@ -11,4 +11,4 @@ RUN useradd --system --no-create-home app
 USER app
 COPY --from=build /src/target/processor.jar /app/processor.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/processor.jar"]
+ENTRYPOINT ["java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]

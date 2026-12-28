@@ -20,6 +20,7 @@ public record TrackerProperties(
         @NotBlank String objectsDir,
         @NotBlank String configDir,
         @NotBlank(message = "FINGERPRINT_KEY is required") String fingerprintKey,
+        @Positive int scanRetrySeconds,
         @NotNull @Valid Lineage lineage) {
 
     public record Lineage(

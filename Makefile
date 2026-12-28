@@ -1,5 +1,6 @@
-.PHONY: up demo test e2e logs down
+.PHONY: up demo test e2e failures dlq replay-dlq logs down
 PYTHON ?= python3
+KAFKA = docker compose exec -T kafka /opt/kafka/bin
 
 up:    ## build and start everything
 	docker compose up -d --build --wait
@@ -12,6 +13,14 @@ test:  ## unit and component tests (needs Go, Java 21, Maven and Docker)
 	cd processor && mvn -B -q verify
 e2e: up  ## end-to-end tests against the running stack
 	$(PYTHON) e2e/test_e2e.py
+failures: up  ## kill and stop services mid-run, and check that nothing is lost
+	$(PYTHON) e2e/test_failures.py
+dlq:  ## list dead letters: where each came from and why, without its content
+	$(KAFKA)/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic activity.v1.dlq --from-beginning --timeout-ms 8000 \
+		--formatter-property print.headers=true --formatter-property print.value=false
+replay-dlq:  ## after fixing the cause, process the dead letters that were not replayed before
+	docker compose exec -T processor java -cp /app/processor.jar -Dloader.main=com.datamovement.processor.ReplayDeadLetters \
+		org.springframework.boot.loader.launch.PropertiesLauncher
 logs:
 	docker compose logs -f processor ai-gateway s3-connector
 down:  ## stop, and delete all stored data

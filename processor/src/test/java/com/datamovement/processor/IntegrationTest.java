@@ -35,7 +35,10 @@ import tools.jackson.databind.json.JsonMapper;
  * Runs the whole service against real Postgres and Kafka. All subclasses share one application
  * context, so the containers start once. Tables and files are fresh for each test.
  */
-@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "FINGERPRINT_KEY=" + TestData.KEY)
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
+        "FINGERPRINT_KEY=" + TestData.KEY,
+        // Tests start scan retries themselves.
+        "SCAN_RETRY_SECONDS=3600"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Containers.class)
 public abstract class IntegrationTest {
@@ -64,6 +67,11 @@ public abstract class IntegrationTest {
         @Bean
         NewTopic topic() {
             return new NewTopic("activity.v1", 1, (short) 1);
+        }
+
+        @Bean
+        NewTopic deadLetterTopic() {
+            return new NewTopic("activity.v1.dlq", 1, (short) 1);
         }
     }
 

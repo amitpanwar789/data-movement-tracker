@@ -8,7 +8,16 @@ spring:
     username: ${DB_USER:tracker}
     password: ${DB_PASSWORD:tracker}
     # Postgres error details quote column values, which must not reach the logs.
-    hikari.data-source-properties.logServerErrorDetail: false
+    hikari:
+      connection-timeout: 5000
+      data-source-properties:
+        logServerErrorDetail: false
+        # Seconds. Without a limit, a database that stops answering would hang the processor for ever.
+        connectTimeout: 10
+        socketTimeout: 300
+        tcpKeepAlive: true
+        # Milliseconds. Frees the write lock if this service's machine disappears in mid-transaction.
+        options: -c idle_in_transaction_session_timeout=300000
   kafka:
     bootstrap-servers: ${KAFKA_BROKERS:localhost:9092}
     consumer:
@@ -18,6 +27,28 @@ spring:
         allow.auto.create.topics: false
         # Notice a topic created after startup within seconds instead of 5 minutes.
         metadata.max.age.ms: 5000
+        # After a crash, Kafka gives the work to the restarted service in 10 seconds instead of 45.
+        session.timeout.ms: 10000
+        # Kafka removes a consumer that takes longer than this for one batch. Must exceed the database limits above.
+        max.poll.interval.ms: 900000
+      max-poll-records: 10
+      # Bytes, so that a message that is not text reaches the dead-letter topic unchanged.
+      key-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+    # Used only for the dead-letter topic.
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      compression-type: gzip
+      buffer-memory: 64MB
+      properties:
+        max.block.ms: 10000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+        # Measured before compression, while the broker's own limit is measured after it. So this must be
+        # far higher, or a message that arrived compressed could not be moved.
+        max.request.size: 67108864
     listener:
       # Commit each offset once the listener method, and so its transaction, has finished.
       ack-mode: record
@@ -29,6 +60,7 @@ tracker:
   objects-dir: ${OBJECTS_DIR:../runtime/objects}
   config-dir: ${CONFIG_DIR:../config}
   fingerprint-key: ${FINGERPRINT_KEY:}
+  scan-retry-seconds: ${SCAN_RETRY_SECONDS:5}
   lineage:
     window-hours: ${LINEAGE_WINDOW_HOURS:24}
     min-shared: ${LINEAGE_MIN_SHARED:10}

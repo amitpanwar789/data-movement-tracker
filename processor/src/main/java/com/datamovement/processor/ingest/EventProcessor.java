@@ -1,6 +1,7 @@
 package com.datamovement.processor.ingest;
 
 import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
+import com.datamovement.processor.ingest.EventRepository.FailedScan;
 import com.datamovement.processor.lineage.LineageService;
 import com.datamovement.processor.policy.AlertService;
 import com.datamovement.processor.scan.FileScanner;
@@ -37,6 +38,7 @@ public class EventProcessor {
     /** All changes for one event commit together or not at all. */
     @Transactional
     public void process(ActivityEvent event, String payload) {
+        repository.lockWrites();
         String personId = identities.personFor(event.actor().rawId());
         if (!repository.insertEvent(event, personId, payload)) {
             log.info("Ignored duplicate event {}", event.eventId());
@@ -52,6 +54,18 @@ public class EventProcessor {
             case PROMPT_SUBMITTED -> storePrompt(event, personId);
         }
         log.info("Processed event {} ({})", event.eventId(), event.action());
+    }
+
+    /** Adds the result of a late scan, then does what a successful scan would have done at first. */
+    @Transactional
+    void completeScan(FailedScan file, ScanResult scan) {
+        repository.lockWrites();
+        if (!repository.updateScan(file.id(), scan)) {
+            return; // another instance was faster
+        }
+        lineage.onArtifactCreated(file.id());
+        alerts.onS3Artifact(file.eventId(), file.id(), file.bucket(), scan.findings());
+        log.info("Scanned the file of event {} on retry ({})", file.eventId(), scan.status());
     }
 
     private void storeFile(ActivityEvent event, String personId) {

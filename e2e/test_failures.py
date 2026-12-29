@@ -99,7 +99,7 @@ class Failures(unittest.TestCase):
         status, _ = t.prompt("Hello while the database is down")
         self.assertEqual(status, 200, "the gateway does not need the database")
         time.sleep(30)  # longer than the few attempts that a bad message gets
-        compose("start", "postgres")
+        compose("up", "-d", "--no-build", "--no-recreate", "--wait", "postgres")  # until it accepts queries
         self.assert_all_stored(20)
 
     def test_4_database_crashes(self):

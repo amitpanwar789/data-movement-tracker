@@ -35,8 +35,17 @@ public class Policies {
         }
     }
 
+    /** In file order. */
+    public List<Policy> all() {
+        return List.copyOf(byId.values());
+    }
+
+    public BucketLabel labelOf(String bucket) {
+        return bucketLabels.getOrDefault(bucket, BucketLabel.PRIVATE);
+    }
+
     public List<Policy> matchingS3Policies(String bucket, List<Finding> findings) {
-        BucketLabel label = bucketLabels.getOrDefault(bucket, BucketLabel.PRIVATE);
+        BucketLabel label = labelOf(bucket);
         return byId.values().stream()
                 .filter(policy -> policy.source() == Source.AWS_S3 && policy.matches(findings, label))
                 .toList();

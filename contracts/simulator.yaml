@@ -1,0 +1,65 @@
+openapi: 3.0.3
+info:
+  title: Playground simulator API
+  version: "1"
+  description: |
+    DEMO ONLY. Plays the part of AWS: it writes generated files and CloudTrail-format logs into the
+    folders that the real components read. It never talks to Kafka, Postgres or the processor.
+    Every POST needs Content-Type application/json (else 415), so another website cannot send one.
+    Errors are {"error": "<sentence>"}: 400 for bad input, 404 if a file or version does not exist.
+paths:
+  /sim/uploads:
+    post:
+      description: Creates a file with `count` freshly generated, distinct PANs. Uploading to the same key again creates a new version.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, bucket, key, count], properties: { person: { $ref: "#/components/schemas/Person" }, bucket: { $ref: "#/components/schemas/Bucket" }, key: { $ref: "#/components/schemas/Key" }, count: { type: integer, minimum: 0, maximum: 1000 } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Step" } }
+  /sim/copies:
+    post:
+      description: Copies the newest version of `source` to `target`, as an S3 copy.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, source, target], properties: { person: { $ref: "#/components/schemas/Person" }, source: { $ref: "#/components/schemas/Object" }, target: { $ref: "#/components/schemas/Object" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Step" } }
+  /sim/reads:
+    post:
+      description: |
+        Records a download of the newest version. With hold true, the log is kept back, as when CloudTrail
+        is slow: delivered is false until POST /sim/held/{event_id}/release. The event time is still now.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, source], properties: { person: { $ref: "#/components/schemas/Person" }, source: { $ref: "#/components/schemas/Object" }, hold: { type: boolean, default: false } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Step" } }
+  /sim/edits:
+    post:
+      description: |
+        A laptop edit followed by an upload: takes the first `keep` values of the newest version of `source`,
+        adds `add` new generated ones, and uploads the result to `target`. Only the upload is logged.
+        keep may not exceed the number of values in the source (400). keep equal to that number with add 0 gives byte-identical content.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, source, target, keep, add], properties: { person: { $ref: "#/components/schemas/Person" }, source: { $ref: "#/components/schemas/Object" }, target: { $ref: "#/components/schemas/Object" }, keep: { type: integer, minimum: 0, maximum: 1000 }, add: { type: integer, minimum: 0, maximum: 1000 } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Step" } }
+  /sim/held/{event_id}/release:
+    post:
+      description: Delivers a log that was held back. 404 if it is not held, for example because it was already released or the simulator restarted.
+      parameters: [{ name: event_id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { $ref: "#/components/responses/Step" } }
+  /sim/values:
+    get:
+      description: The first `count` values of the newest version, for pasting into a prompt. Generated data only.
+      parameters:
+        - { name: bucket, in: query, required: true, schema: { $ref: "#/components/schemas/Bucket" } }
+        - { name: key, in: query, required: true, schema: { $ref: "#/components/schemas/Key" } }
+        - { name: count, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses: { "200": { description: "Fewer if the file has fewer", content: { application/json: { schema: { type: array, items: { type: string } } } } } }
+  /healthz:
+    get: { responses: { "200": { description: ok } } }
+components:
+  schemas:
+    Person: { type: string, enum: [xena, yash, rahul] }
+    Bucket: { type: string, enum: [prod-data, team-data, public-site] }
+    Key: { type: string, pattern: "^play-[a-z0-9]{1,12}/[A-Za-z0-9][A-Za-z0-9._-]{0,60}[.](csv|txt)$", description: "Every key starts with its own play- folder, so demos never touch other files" }
+    Object: { type: object, required: [bucket, key], properties: { bucket: { $ref: "#/components/schemas/Bucket" }, key: { $ref: "#/components/schemas/Key" } } }
+    Step:
+      type: object
+      required: [event_id, delivered, record]
+      properties:
+        event_id: { type: string, description: "The ID this event will have in the processor API, s3:<eventID>" }
+        delivered: { type: boolean, description: False while the log is held back }
+        record: { type: object, additionalProperties: true, description: The CloudTrail record that was written }
+  responses:
+    Step: { description: The log record written, content: { application/json: { schema: { $ref: "#/components/schemas/Step" } } } }

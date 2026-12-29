@@ -1,0 +1,73 @@
+/* Shared look. Styles for one screen live next to it, in <Screen>.css. */
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#e9eaec, #141517);
+  --panel: light-dark(#ffffff, #1d1f22);
+  --ink: light-dark(#111214, #f1f2f3);
+  --muted: light-dark(#5a5e66, #a3a8b0);
+  --line: light-dark(#cfd2d6, #34373c);
+  --accent: #ff4f00;
+  --accent-ink: light-dark(#b83800, #ff8a55); /* accent dark or light enough for text */
+  --critical: light-dark(#b3001b, #ff7a88);
+  --high: light-dark(#a34700, #ffa95c);
+  --medium: light-dark(#7a5d00, #e6c34a);
+  --good: light-dark(#0b6b3a, #5fd394);
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 'Geist Variable', system-ui, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 64px; }
+h1 { margin: 0 0 4px; font-size: 32px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; }
+h2 { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+p { margin: 0 0 12px; }
+a { color: var(--accent-ink); }
+code, pre { font: 13px/1.5 ui-monospace, monospace; }
+code { overflow-wrap: anywhere; }
+pre { overflow: auto; margin: 0; padding: 12px; background: var(--ground); border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 32px; padding: 0 24px; background: #111214; color: #fff; }
+.brand { padding: 14px 0; color: #fff; font-weight: 600; text-decoration: none; }
+.topbar nav { display: flex; overflow-x: auto; }
+.topbar nav a { padding: 14px 12px; color: #c3c7cd; text-decoration: none; border-bottom: 3px solid transparent; }
+.topbar nav a:hover { color: #fff; }
+.topbar nav a.active { color: #fff; border-color: var(--accent); }
+
+.panel { padding: 20px; background: var(--panel); border-radius: 8px; }
+.stack { display: grid; gap: 20px; }
+.muted { color: var(--muted); }
+.lead { max-width: 70ch; margin-bottom: 20px; color: var(--muted); }
+.notice { padding: 10px 14px; background: var(--panel); border-left: 4px solid var(--line); border-radius: 4px; }
+.notice.error { border-color: var(--critical); }
+.panel .notice { max-width: 85ch; background: var(--ground); }
+.notice p:last-child { margin: 0; }
+
+.badge { display: inline-block; padding: 1px 8px; border: 1px solid currentColor; border-radius: 4px; font-size: 13px; font-weight: 550; white-space: nowrap; }
+.badge.critical { background: var(--critical); border-color: var(--critical); color: var(--panel); }
+.badge.high { color: var(--high); }
+.badge.medium { color: var(--medium); }
+.badge.good { color: var(--good); }
+.badge.neutral { color: var(--muted); }
+
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 16px; }
+.field { display: grid; gap: 4px; font-size: 14px; }
+.check { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 15px; }
+input, select, textarea { font: inherit; font-size: 16px; min-height: 40px; padding: 6px 10px; color: var(--ink); background: var(--panel); border: 1px solid var(--muted); border-radius: 6px; }
+input[type='checkbox'] { width: 18px; min-height: 18px; accent-color: var(--accent); }
+input[type='range'] { padding: 0; accent-color: var(--accent); }
+
+button { font: inherit; font-weight: 550; min-height: 40px; padding: 6px 16px; color: var(--ink); background: transparent; border: 1px solid var(--muted); border-radius: 6px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { color: light-dark(#fff, #111214); background: var(--ink); border-color: var(--ink); }
+
+/* Wide tables scroll inside their own box, never the page. */
+.table { overflow-x: auto; background: var(--panel); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+th { font-size: 14px; font-weight: 550; color: var(--muted); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: color-mix(in srgb, var(--ground) 45%, transparent); }
+td time { white-space: nowrap; }
+
+@media (max-width: 600px) { main { padding: 20px 16px 48px; } .topbar { padding: 0 16px; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

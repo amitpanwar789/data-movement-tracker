@@ -1,0 +1,18 @@
+/* The link covers its whole row, so clicking anywhere on the row opens the alert. */
+.alerts tr { position: relative; }
+.alerts td a { font-weight: 550; }
+.alerts td a::after { content: ''; position: absolute; inset: 0; }
+.alerts td a:focus-visible { outline: none; }
+.alerts td a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.alerts td:nth-child(2) { min-width: 250px; }
+.alerts td .muted { font-size: 14px; }
+.alerts-item { min-width: 180px; overflow-wrap: anywhere; }
+.alerts-person { min-width: 130px; max-width: 200px; overflow-wrap: anywhere; }
+.table[aria-busy='true'] { opacity: 0.6; }
+
+.alert-subject { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.alert-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 16px 28px; margin: 0; }
+.alert-facts dt { color: var(--muted); font-size: 14px; }
+.alert-facts dd { margin: 0; overflow-wrap: anywhere; }
+.alert-facts .muted { font-size: 14px; }
+.alert-prompt { max-height: 128px; white-space: pre-wrap; overflow-wrap: anywhere; }

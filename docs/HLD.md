@@ -19,9 +19,10 @@ We never see Y's laptop. We see the download, then compare what comes back with 
 - Lineage for direct copies, identical re-uploads and modified re-uploads
 - Two policies: PANs in a prompt, and a sensitive file in a public bucket
 - REST API to read events, artifacts, lineage and alerts
+- Web UI with a Playground (added after the first POC, see section 15)
 
 ### Out of scope for the POC (see section 13)
-Load tests, metrics dashboards, Kubernetes, UI, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
+Load tests, metrics dashboards, Kubernetes, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
 
 Do not build these early. Section 5 lists the few design choices that must be right now because they are costly to change later.
 
@@ -49,6 +50,8 @@ User (gateway key) ---> | 2. ai-gateway      |--+   +---------+   |    Boot     
 | **ai-gateway** (Go) | Identifies the user, scans the prompt, applies policy, publishes an event, forwards the request | Compute lineage, touch Postgres, call the processor |
 | **processor** (Java) | Stores events, fetches and scans files, stores fingerprints, builds lineage, applies S3 policies, raises alerts, serves the API | Call the AI provider |
 | **fake-ai** (Go, tiny) | Returns a fixed chat reply for local tests | Anything else |
+| **frontend** (React) | Shows alerts, activity, files and lineage; the Playground runs demo scenarios | Hold any logic that decides lineage or alerts |
+| **simulator** (Go, demo only) | Stands in for AWS: writes generated files and CloudTrail logs | Talk to Kafka, Postgres or the processor |
 
 The processor is one deployable service with separate packages: `ingest`, `scan`, `lineage`, `policy`, `api`.
 
@@ -312,12 +315,16 @@ CREATE TABLE alerts (
 
 | Method and path | Returns |
 |---|---|
-| `GET /api/events?limit=50` | Latest events |
+| `GET /api/events?limit=50&person=&action=` | Latest events |
+| `GET /api/events/{event_id}` | One event, or 404 if it is not processed yet |
+| `GET /api/people` | Everyone seen in an event |
+| `GET /api/files?q=&sensitive=` | The newest version of each S3 file |
 | `GET /api/artifacts?bucket=&key=` | All versions of a file |
 | `GET /api/artifacts/{id}` | One artifact with finding counts |
 | `GET /api/artifacts/{id}/lineage` | Ancestors and descendants |
-| `GET /api/alerts` | Latest alerts |
+| `GET /api/alerts?severity=&person=&event_id=` | Latest alerts |
 | `GET /api/alerts/{id}` | One alert with its lineage |
+| `GET /api/policies` | The active rules |
 
 Lineage is read when requested, so an existing alert shows its path as soon as a late event supplies the link.
 
@@ -352,6 +359,7 @@ Lineage is read when requested, so an existing alert shows its path as soon as a
 | Scan error, or Kafka publish fails | 503, **and the prompt is not forwarded** |
 | Allowed or redacted | The provider's response, unchanged |
 
+- Once a prompt is recorded, the response has its event ID in the `X-Event-Id` header, so a caller can find it in the processor API.
 - Scan every message in the request, including system messages.
 - Accept only fields that are scanned or harmless; reject any other field with 400, so text cannot bypass the scan. Always forward the re-encoded request, never the original bytes.
 - Replace the gateway key with the provider key before forwarding.
@@ -457,12 +465,14 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 ## 9. Repository layout
 
 ```
-contracts/        event.schema.json, pii-test-cases.json, openapi.yaml
+contracts/        event.schema.json, pii-test-cases.json, openapi.yaml, simulator.yaml
 config/           identities.yaml, buckets.yaml, policies.yaml
 s3-connector/     Go
 ai-gateway/       Go
 fake-ai/          Go
 processor/        Java, includes the Flyway migrations
+simulator/        Go, demo only
+frontend/         React, with its own browser tests in frontend/e2e
 e2e/              end-to-end tests, CloudTrail fixtures and sample files
 docs/HLD.md       this document
 docker-compose.yml
@@ -554,3 +564,25 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 - Keep every bucket private. "Public" is only a label in `buckets.yaml`.
 - Give the connector access only to its queue and the log bucket. Give the processor read access only to the demo buckets.
 - Upload generated data only, and delete everything after recording the demo.
+
+## 15. Web UI
+
+**For whom:** a security team that asks "what needs attention, how did the data get there, can I trust that link, and who did it?"
+
+| Screen | Answers |
+|---|---|
+| Alerts | What needs attention, filtered by severity or person |
+| Alert details | How the data got there: the lineage graph, and the evidence behind each link |
+| Activity | What each person did, and which events arrived late |
+| Files | Where the sensitive data is, and where each file went |
+| Playground | How the components work together, using generated data |
+
+**Choices**
+- **React with Vite, not Next.js.** This is an internal tool, so it needs no server-side rendering or SEO, and Spring Boot is already the backend. The build is plain static files.
+- **One address.** nginx serves the UI and forwards `/api`, `/sim` and `/gateway`, so the backend needs no CORS rules.
+- **Polling every 2 seconds.** It is simple, and the UI recovers by itself after an outage. Server-sent events would be the next step with many users.
+- **Types come from the contracts.** `npm run types` generates them from `openapi.yaml`, and the Java tests check the API against the same file. A contract change that the UI does not handle fails the build.
+- **The UI decides nothing about lineage or alerts.** The Playground predicts the result of an edit to teach the rule, then shows what the backend really did.
+- **The simulator is a separate service**, so no demo code is in the real components. It only writes to the folders that stand in for AWS. Remove it, and the Playground, for real use.
+
+**Limits:** no login, lists show the newest 200 rows, and an alert cannot be marked as resolved yet.

@@ -1,0 +1,21 @@
+/* For the list of files and for one file. */
+.files-search { flex: 0 1 360px; }
+.files-name { min-width: 200px; max-width: 380px; overflow-wrap: anywhere; }
+.files-under { display: block; margin-top: 2px; font-size: 14px; }
+.files td { min-width: 110px; }
+.files td.files-name { min-width: 200px; }
+.files td.files-scan { min-width: 190px; max-width: 230px; }
+.files-moved { white-space: nowrap; }
+.files-change { overflow-wrap: anywhere; }
+
+.files-title { overflow-wrap: anywhere; }
+.files-facts { margin: 0; }
+.files-facts > div { display: grid; grid-template-columns: 140px 1fr; gap: 12px; padding: 6px 0; }
+.files-facts dt { color: var(--muted); }
+.files-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.files-versions { margin: 0; padding: 0; list-style: none; }
+.files-versions li { display: flex; flex-wrap: wrap; gap: 2px 24px; padding: 8px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.files-versions li[aria-current] { border-left-color: var(--accent); }
+
+@media (max-width: 600px) { .files-facts > div { grid-template-columns: 1fr; gap: 0; } }

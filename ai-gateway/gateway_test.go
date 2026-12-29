@@ -294,6 +294,28 @@ func TestAllowedPromptIsForwarded(t *testing.T) {
 	}
 }
 
+// The UI uses this header to follow a prompt through the system.
+func TestResponseNamesTheRecordedEvent(t *testing.T) {
+	for name, text := range map[string]string{"allowed": "hello", "blocked": strings.Join(pans[:5], " ")} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, options{})
+			req, err := http.NewRequest("POST", h.url+"/v1/chat/completions", strings.NewReader(userMessage(t, text)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+userKey)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if got, want := resp.Header.Get("X-Event-Id"), h.events(1)[0].EventID; got != want {
+				t.Errorf("X-Event-Id %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestBlockedPromptIsRecordedButNotForwarded(t *testing.T) {
 	h := newHarness(t, options{})
 	// The PANs are spread over messages, repeated, lowercased and JSON-escaped.

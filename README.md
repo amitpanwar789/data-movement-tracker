@@ -20,6 +20,10 @@ You need Docker with Compose v2 and Python 3. About 4 GB of memory for Docker is
 docker compose up -d --build --wait
 ```
 
+Then open **http://localhost:3000**. The Playground screen lets you run each scenario step by step and watch it pass through the components.
+
+The same story also runs in the terminal:
+
 ```bash
 python3 e2e/demo.py
 ```
@@ -117,19 +121,27 @@ make test
 make e2e
 ```
 
-`make test` needs Go 1.27, Java 21, Maven, a C compiler (for Go's race detector) and Docker. `make e2e` and `make failures` need only Docker and Python. Without `make`, copy the commands from the `Makefile`.
+```bash
+make browser
+```
+
+`make browser` runs the UI in a real browser against the running system, and stops services to see how the UI reacts. It needs a recent Node 22.
+
+`make test` needs Go 1.27, Java 21, Maven, Node 22, a C compiler (for Go's race detector) and Docker. `make e2e` and `make failures` need only Docker and Python. Without `make`, copy the commands from the `Makefile`.
 
 Stop everything and delete the stored data:
 
 ```bash
-docker compose down -v
+make down
 ```
+
+Without `make`, run `docker compose down -v` and delete everything inside `runtime/inbox` and `runtime/objects`. If you keep those files, the next start reads them again and the old events return.
 
 ## Limits
 
 - Encrypted, masked or screenshotted data cannot be matched.
 - Only prompts sent through the gateway are seen, not the ChatGPT website.
 - CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers.
-- No login on the API and no load testing yet.
+- No login on the API or the UI, and no load testing yet.
 
 The full design, more limits and next steps are in [docs/HLD.md](docs/HLD.md).

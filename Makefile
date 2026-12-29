@@ -1,4 +1,4 @@
-.PHONY: up demo test e2e failures dlq replay-dlq logs down
+.PHONY: up demo test e2e browser failures dlq replay-dlq logs down
 PYTHON ?= python3
 KAFKA = docker compose exec -T kafka /opt/kafka/bin
 
@@ -6,13 +6,17 @@ up:    ## build and start everything
 	docker compose up -d --build --wait
 demo:  ## run the main story against the running stack
 	$(PYTHON) e2e/demo.py
-test:  ## unit and component tests (needs Go, Java 21, Maven and Docker)
+test:  ## unit and component tests (needs Go, Java 21, Maven, Node 22 and Docker)
 	cd s3-connector && go vet ./... && go test -race ./...
 	cd ai-gateway && go vet ./... && go test -race ./...
 	cd fake-ai && go vet ./... && go test -race ./...
+	cd simulator && go vet ./... && go test -race ./...
 	cd processor && mvn -B -q verify
+	cd frontend && npm ci && npm run build && npm test
 e2e: up  ## end-to-end tests against the running stack
 	$(PYTHON) e2e/test_e2e.py
+browser: up  ## the UI in a real browser against the running stack (needs Node 22)
+	cd frontend && npm ci && npx playwright install chromium && npm run e2e
 failures: up  ## kill and stop services mid-run, and check that nothing is lost
 	$(PYTHON) e2e/test_failures.py
 dlq:  ## list dead letters: where each came from and why, without its content

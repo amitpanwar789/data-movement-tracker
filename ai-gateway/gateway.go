@@ -113,6 +113,8 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("prompt recorded")
+	// Lets the caller find this prompt in the processor API.
+	w.Header().Set("X-Event-Id", e.EventID)
 
 	switch decision {
 	case block:

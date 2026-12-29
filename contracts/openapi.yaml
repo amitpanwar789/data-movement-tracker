@@ -3,8 +3,26 @@ info: { title: Data Movement Tracker processor API, version: "1" }
 paths:
   /api/events:
     get:
-      parameters: [{ name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 500 } }]
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: person, in: query, schema: { type: string }, description: "Exact person_id" }
+        - { name: action, in: query, schema: { $ref: "#/components/schemas/Action" } }
       responses: { "200": { description: "Latest by occurred_at first", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Event" } } } } } }
+  /api/events/{event_id}:
+    get:
+      parameters: [{ name: event_id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } } }, "404": { description: "Not found, or not processed yet" } }
+  /api/people:
+    get:
+      responses: { "200": { description: "Every person_id seen in an event, sorted", content: { application/json: { schema: { type: array, items: { type: string } } } } } }
+  /api/files:
+    get:
+      description: One row per S3 file, showing its newest version, deleted files included. Prompts are not files.
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring of bucket/key. % and _ have no special meaning." }
+        - { name: sensitive, in: query, schema: { type: boolean, default: false }, description: "true: only files whose newest version has findings" }
+      responses: { "200": { description: "Newest version first", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/File" } } } } } }
   /api/artifacts:
     get:
       parameters:
@@ -21,28 +39,80 @@ paths:
       responses: { "200": { description: ok, content: { application/json: { schema: { $ref: "#/components/schemas/Lineage" } } } }, "404": { description: not found } }
   /api/alerts:
     get:
-      parameters: [{ name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 500 } }]
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { name: severity, in: query, schema: { $ref: "#/components/schemas/Severity" } }
+        - { name: person, in: query, schema: { type: string }, description: "Exact person_id" }
+        - { name: event_id, in: query, schema: { type: string }, description: "Alerts raised by this event" }
       responses: { "200": { description: Newest first, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Alert" } } } } } }
   /api/alerts/{id}:
     get:
       parameters: [{ $ref: "#/components/parameters/Id" }]
       responses: { "200": { description: "The alert plus a `lineage` field", content: { application/json: { schema: { $ref: "#/components/schemas/AlertDetail" } } } }, "404": { description: not found } }
+  /api/policies:
+    get:
+      responses: { "200": { description: "The rules in config/policies.yaml, in file order", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Policy" } } } } } }
 components:
   parameters:
     Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Limit: { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 500 } }
   schemas:
+    Action: { type: string, enum: [OBJECT_UPLOADED, OBJECT_READ, OBJECT_COPIED, OBJECT_DELETED, PROMPT_SUBMITTED] }
+    Decision: { type: string, enum: [ALLOW, ALERT, REDACT, BLOCK] }
+    Severity: { type: string, enum: [LOW, MEDIUM, HIGH, CRITICAL] }
+    DataType: { type: string, enum: [CARD, AADHAAR, IN_PAN] }
+    BucketLabel: { type: string, enum: [private, public] }
+    ObjectRef:
+      type: object
+      required: [bucket, key, version_id]
+      properties: { bucket: { type: string }, key: { type: string }, version_id: { type: string, nullable: true } }
+    Finding:
+      type: object
+      required: [data_type, distinct_count]
+      properties: { data_type: { $ref: "#/components/schemas/DataType" }, distinct_count: { type: integer } }
+    Payload:
+      type: object
+      description: The Kafka event, defined exactly in event.schema.json
+      required: [schema_version, event_id, source, action, occurred_at, actor, resource, copy_source, prompt]
+      properties:
+        schema_version: { type: integer }
+        event_id: { type: string }
+        source: { type: string }
+        action: { $ref: "#/components/schemas/Action" }
+        occurred_at: { type: string, format: date-time }
+        actor: { type: object, required: [raw_id], properties: { raw_id: { type: string } } }
+        resource: { nullable: true, allOf: [{ $ref: "#/components/schemas/ObjectRef" }] }
+        copy_source: { nullable: true, allOf: [{ $ref: "#/components/schemas/ObjectRef" }] }
+        prompt:
+          type: object
+          nullable: true
+          required: [model, redacted_text, decision, policy_id, findings]
+          properties:
+            model: { type: string }
+            redacted_text: { type: string }
+            decision: { $ref: "#/components/schemas/Decision" }
+            policy_id: { type: string, nullable: true }
+            findings:
+              type: array
+              items:
+                type: object
+                required: [data_type, distinct_count, fingerprints]
+                properties: { data_type: { $ref: "#/components/schemas/DataType" }, distinct_count: { type: integer }, fingerprints: { type: array, items: { type: string } } }
     Event:
       type: object
+      required: [event_id, source, action, person_id, occurred_at, received_at, artifact_id, payload]
       properties:
         event_id: { type: string }
         source: { type: string }
-        action: { type: string }
+        action: { $ref: "#/components/schemas/Action" }
         person_id: { type: string }
         occurred_at: { type: string, format: date-time }
         received_at: { type: string, format: date-time }
-        payload: { type: object, description: The Kafka event }
+        artifact_id: { type: string, format: uuid, nullable: true, description: "The file version or prompt this event created; null for reads and deletes" }
+        payload: { $ref: "#/components/schemas/Payload" }
     Artifact:
       type: object
+      required: [id, kind, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, deleted_at, findings]
       properties:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [S3_OBJECT, PROMPT] }
@@ -51,13 +121,33 @@ components:
         person_id: { type: string }
         created_at: { type: string, format: date-time }
         bucket: { type: string, nullable: true }
+        bucket_label: { nullable: true, allOf: [{ $ref: "#/components/schemas/BucketLabel" }], description: "From buckets.yaml, private if not listed there; null for a prompt" }
         key: { type: string, nullable: true }
         version_id: { type: string, nullable: true }
         scan_status: { type: string, enum: [SCANNED, SKIPPED, FAILED] }
         deleted_at: { type: string, format: date-time, nullable: true }
-        findings: { type: array, items: { type: object, properties: { data_type: { type: string }, distinct_count: { type: integer } } } }
+        findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
+    File:
+      type: object
+      required: [id, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, deleted_at, findings, versions, moved_to]
+      properties:
+        id: { type: string, format: uuid, description: "Artifact ID of the newest version" }
+        label: { type: string, description: bucket/key }
+        event_id: { type: string }
+        person_id: { type: string }
+        created_at: { type: string, format: date-time }
+        bucket: { type: string }
+        bucket_label: { $ref: "#/components/schemas/BucketLabel" }
+        key: { type: string }
+        version_id: { type: string }
+        scan_status: { type: string, enum: [SCANNED, SKIPPED, FAILED] }
+        deleted_at: { type: string, format: date-time, nullable: true }
+        findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
+        versions: { type: integer, description: Number of stored versions of this file }
+        moved_to: { type: integer, description: "Number of other file versions and prompts linked directly to any version of this file as their parent" }
     Alert:
       type: object
+      required: [id, policy_id, event_id, artifact_id, artifact_label, person_id, severity, action_taken, created_at]
       properties:
         id: { type: string, format: uuid }
         policy_id: { type: string }
@@ -65,22 +155,45 @@ components:
         artifact_id: { type: string, format: uuid }
         artifact_label: { type: string }
         person_id: { type: string }
-        severity: { type: string }
-        action_taken: { type: string }
+        severity: { $ref: "#/components/schemas/Severity" }
+        action_taken: { $ref: "#/components/schemas/Decision" }
         created_at: { type: string, format: date-time }
     AlertDetail:
       allOf:
         - $ref: "#/components/schemas/Alert"
         - type: object
+          required: [lineage]
           properties: { lineage: { $ref: "#/components/schemas/Lineage" } }
+    Policy:
+      type: object
+      required: [id, source, data_types, min_count, bucket_label, action, severity]
+      properties:
+        id: { type: string }
+        source: { type: string, enum: [aws_s3, ai_gateway] }
+        data_types: { type: array, items: { $ref: "#/components/schemas/DataType" }, description: Sorted by name }
+        min_count: { type: integer }
+        bucket_label: { nullable: true, allOf: [{ $ref: "#/components/schemas/BucketLabel" }] }
+        action: { $ref: "#/components/schemas/Decision" }
+        severity: { $ref: "#/components/schemas/Severity" }
+    Evidence:
+      type: object
+      description: DIRECT_COPY has only copy_source. The others have the read, and PII_OVERLAP also has the three counts.
+      properties:
+        copy_source: { type: string }
+        read_event_id: { type: string }
+        read_at: { type: string, format: date-time }
+        shared_values: { type: integer }
+        child_values: { type: integer }
+        containment: { type: number, description: shared_values / child_values }
     Lineage:
       type: object
+      required: [artifact_id, nodes, edges]
       properties:
         artifact_id: { type: string, format: uuid }
         nodes:
           type: array
           description: Includes the artifact itself, oldest first
-          items: { type: object, properties: { id: { type: string }, kind: { type: string }, label: { type: string }, person_id: { type: string }, created_at: { type: string, format: date-time } } }
+          items: { type: object, required: [id, kind, label, person_id, created_at], properties: { id: { type: string }, kind: { type: string, enum: [S3_OBJECT, PROMPT] }, label: { type: string }, person_id: { type: string }, created_at: { type: string, format: date-time } } }
         edges:
           type: array
-          items: { type: object, properties: { parent_id: { type: string }, child_id: { type: string }, method: { type: string }, confidence: { type: string }, evidence: { type: object } } }
+          items: { type: object, required: [parent_id, child_id, method, confidence, evidence], properties: { parent_id: { type: string }, child_id: { type: string }, method: { type: string, enum: [DIRECT_COPY, SAME_CONTENT, PII_OVERLAP] }, confidence: { type: string, enum: [CERTAIN, HIGH, PROBABLE] }, evidence: { $ref: "#/components/schemas/Evidence" } } }

@@ -1,0 +1,38 @@
+.lineage-scroll { max-height: 640px; overflow: auto; background: var(--ground); border: 1px solid var(--line); border-radius: 8px; }
+.lineage-canvas { position: relative; }
+.lineage-canvas > svg { position: absolute; }
+
+/* The line pattern shows the confidence, so it can be read without colour. */
+.line path { fill: none; stroke: var(--muted); stroke-width: 2; }
+.line .trunk { stroke-width: 1; }
+.line.high .own { stroke-dasharray: 6 4; }
+.line.probable .own { stroke-dasharray: 0.1 6; stroke-width: 3; stroke-linecap: round; }
+.lineage-link.high { border-style: dashed; }
+.lineage-link.probable { border-style: dotted; }
+.line[data-selected='true'] path { stroke: var(--accent); }
+.line[data-selected='true'] .trunk { stroke-width: 2; }
+
+.lineage-node, .lineage-link { position: absolute; display: flex; flex-direction: column; background: var(--panel); font-size: 13px; font-weight: 400; line-height: 1.4; }
+.lineage-node { align-items: flex-start; gap: 1px; padding: 17px 12px 8px; border-color: var(--line); border-radius: 8px; text-align: left; }
+.lineage-node > * { max-width: 100%; }
+.lineage-node[data-asked='true'] { border: 2px solid var(--ink); padding: 16px 11px 7px; }
+.lineage-link { align-items: center; min-height: 44px; padding: 3px 4px; transform: translateY(-50%); }
+/* ".lineage" makes these win over the shared hover style for buttons. */
+.lineage .lineage-node[aria-pressed='true'], .lineage .lineage-link[aria-pressed='true'] { border: 2px solid var(--accent); }
+.lineage-node[aria-pressed='true'] { padding: 16px 11px 7px; }
+
+/* A tab on the top edge of the box. */
+.lineage-asked { position: absolute; top: -11px; left: 10px; padding: 0 7px; background: var(--ink); color: var(--panel); border-radius: 4px; font-size: 12px; font-weight: 550; line-height: 20px; }
+.lineage-kind { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.lineage-kind svg { flex: none; }
+.lineage-kind span, .lineage-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lineage-who { color: var(--muted); }
+/* At most two lines. The full name is in the details below the graph. */
+.lineage-key { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; margin-bottom: auto; font-size: 15px; font-weight: 600; line-height: 1.3; }
+
+.lineage-details { min-height: 150px; margin-top: 16px; overflow-wrap: anywhere; }
+.lineage-details h3 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.lineage-details p { max-width: 75ch; }
+.lineage-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 12px 24px; margin: 0 0 12px; }
+.lineage-facts dt { color: var(--muted); font-size: 14px; }
+.lineage-facts dd { margin: 0; }

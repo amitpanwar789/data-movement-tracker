@@ -7,6 +7,8 @@ Ports, environment variables and files shared by the services. `docs/HLD.md` sec
 | processor | 8080 | `GET /actuator/health` | `KAFKA_BROKERS` (localhost:9092), `KAFKA_TOPIC` (activity.v1), `KAFKA_GROUP` (processor), `DB_URL` (jdbc:postgresql://localhost:15432/tracker), `DB_USER` (tracker), `DB_PASSWORD` (tracker), `OBJECTS_DIR` (../runtime/objects), `CONFIG_DIR` (../config), `FINGERPRINT_KEY` (required), `SCAN_RETRY_SECONDS` (5, doubles after each failed scan), `LINEAGE_WINDOW_HOURS` (24), `LINEAGE_MIN_SHARED` (10), `LINEAGE_MIN_CONTAINMENT` (0.5) |
 | ai-gateway | 8081 | `GET /healthz` | `LISTEN_ADDR` (:8081), `KAFKA_BROKERS`, `KAFKA_TOPIC`, `CONFIG_DIR`, `FINGERPRINT_KEY` (required), `UPSTREAM_BASE_URL` (http://localhost:8082), `UPSTREAM_API_KEY` (empty) |
 | fake-ai | 8082 | `GET /healthz` | `LISTEN_ADDR` (:8082) |
+| simulator (demo only) | 8083, not published | `GET /healthz` | `LISTEN_ADDR` (:8083), `INBOX_DIR` (../runtime/inbox), `OBJECTS_DIR` (../runtime/objects) |
+| frontend | 3000 | `GET /` | none; nginx forwards `/api`, `/sim` and `/gateway` |
 | s3-connector | none | none | `KAFKA_BROKERS`, `KAFKA_TOPIC`, `INBOX_DIR` (../runtime/inbox), `POLL_INTERVAL` (500ms), `IGNORED_PRINCIPALS` (comma-separated ARNs, empty) |
 
 - The gateway sends requests to `UPSTREAM_BASE_URL + "/v1/chat/completions"`.

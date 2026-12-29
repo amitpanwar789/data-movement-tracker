@@ -109,6 +109,30 @@ services:
     volumes: ["./runtime/inbox:/inbox:ro"]
     depends_on: { create-topic: { condition: service_completed_successfully } }
 
+  # Demo only: stands in for AWS by writing the files and logs that the services above read.
+  # It has no port on your machine; the UI reaches it through nginx.
+  simulator:
+    restart: unless-stopped
+    build: ./simulator
+    environment:
+      INBOX_DIR: /inbox
+      OBJECTS_DIR: /objects
+    volumes: ["./runtime/inbox:/inbox", "./runtime/objects:/objects"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/healthz"]
+      interval: 3s
+      retries: 20
+
+  # Open http://localhost:3000
+  frontend:
+    restart: unless-stopped
+    build: ./frontend
+    ports: ["127.0.0.1:3000:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 3s
+      retries: 20
+
 volumes:
   postgres-data:
   kafka-data:

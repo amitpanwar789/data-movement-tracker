@@ -1,0 +1,203 @@
+# Run: docker compose exec prometheus promtool test rules /etc/prometheus/alerts.test.yml
+# "0+10x60" means: starts at 0 and grows by 10 every interval, 60 times. "_" means: no value.
+rule_files: [alerts.yml]
+evaluation_interval: 5s
+
+tests:
+  - name: a healthy, busy system raises nothing
+    interval: 5s
+    input_series:
+      - { series: 'up{job="processor", instance="a"}', values: 1x400 }
+      - { series: 'up{job="ai-gateway"}', values: 1x400 }
+      - { series: tracker_database_up, values: 1x400 }
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x400 }
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="1"}', values: 0x400 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 500+50x400 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="1"}', values: 0x400 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 0+50x400 }
+      # Nothing was ever sent to this partition, for which Kafka reports -1.
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="1"}', values: -1x400 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="0"}', values: 3x400 }
+      - { series: tracker_link_notes_oldest_seconds, values: 30x400 }
+      - { series: tracker_failed_scans_waiting, values: 0x400 }
+      # Kafka was away for a moment.
+      - { series: 'connector_poll_failures_total{instance="c"}', values: 0x200 3x200 }
+      - { series: 'connector_files_total{result="malformed"}', values: 0x400 }
+      - { series: 'connector_records_total{result="skipped"}', values: 0x400 }
+      - { series: 'gateway_requests_total{outcome="answered"}', values: 0+10x400 }
+      - { series: 'gateway_requests_total{outcome="provider_failed"}', values: 0x200 2x200 }
+      - { series: 'gateway_requests_total{outcome="not_recorded"}', values: 0x400 }
+      - { series: hikaricp_connections_pending, values: 0x400 }
+      # Three processors are restarted once, for a new version.
+      - { series: 'process_start_time_seconds{job="processor", instance="a"}', values: 100x200 200x200 }
+      - { series: 'process_start_time_seconds{job="processor", instance="b"}', values: 100x205 200x195 }
+      - { series: 'process_start_time_seconds{job="processor", instance="c"}', values: 100x210 200x190 }
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 15m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 30m
+        exp_samples: []
+
+  - name: services that are down
+    interval: 5s
+    input_series:
+      - { series: 'up{job="s3-connector"}', values: 1x10 0x20 1x20 }
+      - { series: 'up{job="processor", instance="a"}', values: 1x10 stale _x20 1x20 }
+      # The exporter goes on answering, but without this number.
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 5x10 stale _x20 5x20 }
+    alert_rule_test:
+      - { alertname: ServiceDown, eval_time: 100s, exp_alerts: [] }
+      - alertname: ServiceDown
+        eval_time: 130s
+        exp_alerts:
+          - exp_labels: { severity: critical, job: s3-connector }
+            exp_annotations:
+              summary: "s3-connector does not answer"
+              action: "Run: docker compose ps, then docker compose logs s3-connector"
+      - { alertname: ServiceDown, eval_time: 170s, exp_alerts: [] }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname=~"ProcessorDown|KafkaDown", alertstate="firing"})', eval_time: 100s, exp_samples: [] }
+      - { expr: 'count(ALERTS{alertname=~"ProcessorDown|KafkaDown", alertstate="firing"})', eval_time: 130s, exp_samples: [{ labels: "{}", value: 2 }] }
+      - { expr: 'count(ALERTS{alertname=~"ProcessorDown|KafkaDown"})', eval_time: 170s, exp_samples: [] }
+
+  - name: one of two processors is down, which the other one covers
+    interval: 5s
+    input_series:
+      - { series: 'up{job="processor", instance="a"}', values: 1x100 }
+      - { series: 'up{job="processor", instance="b"}', values: 1x10 0x90 }
+    alert_rule_test:
+      - { alertname: ProcessorDown, eval_time: 5m, exp_alerts: [] }
+      - { alertname: ServiceDown, eval_time: 5m, exp_alerts: [] }
+
+  - name: a service that crashes again and again
+    interval: 5s
+    input_series:
+      - { series: 'process_start_time_seconds{job="processor", instance="a"}', values: 10x5 60x5 110x5 160x5 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="ServiceKeepsRestarting", alertstate="firing"})', eval_time: 60s, exp_samples: [] }
+      - { expr: 'count(ALERTS{alertname="ServiceKeepsRestarting", alertstate="firing", job="processor"})', eval_time: 110s, exp_samples: [{ labels: "{}", value: 1 }] }
+
+  - name: database down
+    interval: 5s
+    input_series:
+      - { series: tracker_database_up, values: 1x10 0x20 1x10 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="DatabaseDown", alertstate="firing"})', eval_time: 95s, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="DatabaseDown"})', eval_time: 180s, exp_samples: [] }
+
+  - name: one partition is stuck while another moves
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x100 }
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="1"}', values: 0x100 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 0+10x100 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="1"}', values: 0 7x100 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 0+10x100 }
+      # Stuck at the very first event, where Kafka reports -1 instead of a queue length.
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="1"}', values: -1x100 }
+    alert_rule_test:
+      - { alertname: ProcessingStopped, eval_time: 1m, exp_alerts: [] }
+      - alertname: ProcessingStopped
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: { severity: critical, partition: "1" }
+            exp_annotations:
+              summary: "7 events wait in partition 1, and none was processed for 2 minutes"
+              action: "Look for the event that is tried again and again: docker compose logs processor"
+
+  - name: a very large file holds one partition for 40 seconds, which is normal
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x100 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 5 105x100 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 5x10 6x8 7x8 8x8 105x50 }
+    alert_rule_test:
+      - { alertname: ProcessingStopped, eval_time: 1m, exp_alerts: [] }
+      - { alertname: ProcessingStopped, eval_time: 2m, exp_alerts: [] }
+      - { alertname: ProcessingStopped, eval_time: 4m, exp_alerts: [] }
+
+  - name: events arrive faster than they are processed
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x300 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 0+3000x300 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 0+1000x300 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="ProcessingTooSlow", alertstate="firing"})', eval_time: 5m, exp_samples: [] }
+      - { expr: 'count(ALERTS{alertname="ProcessingTooSlow", alertstate="firing"})', eval_time: 15m, exp_samples: [{ labels: "{}", value: 1 }] }
+      - { expr: 'count(ALERTS{alertname="ProcessingStopped"})', eval_time: 15m, exp_samples: [] }
+
+  - name: nothing is processed at all, which is not "too slow"
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x300 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 0+100x300 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 0x300 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="ProcessingTooSlow"})', eval_time: 15m, exp_samples: [] }
+      - { expr: 'count(ALERTS{alertname="ProcessingStopped", alertstate="firing"})', eval_time: 15m, exp_samples: [{ labels: "{}", value: 1 }] }
+
+  - name: a short burst is no problem
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x300 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 0x20 100000x280 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 0x20 2500+2500x39 100000x240 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertname="ProcessingTooSlow", alertstate="firing"})', eval_time: 6m, exp_samples: [] }
+      - { expr: 'count(ALERTS{alertname="ProcessingTooSlow", alertstate="firing"})', eval_time: 12m, exp_samples: [] }
+
+  - name: Kafka deletes events that nobody processed
+    interval: 5s
+    input_series:
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="0"}', values: 0x10 60x1000 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 100x1010 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="0"}', values: 10x20 100x1000 }
+      # Deleting processed events is normal.
+      - { series: 'kafka_topic_partition_oldest_offset{topic="activity.v1", partition="1"}', values: 0x10 80x1000 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="1"}', values: 80x1010 }
+      - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="1"}', values: 80x1010 }
+    alert_rule_test:
+      - { alertname: EventsLost, eval_time: 30s, exp_alerts: [] }
+      - alertname: EventsLost
+        eval_time: 1h # the processor went on long ago
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Kafka deleted at least 50 events before they were processed"
+              action: "Send the CloudTrail logs of that time again. Repeated events do no harm"
+
+  - name: smaller alerts
+    interval: 5s
+    input_series:
+      - { series: 'up{job="processor", instance="a"}', values: 1x210 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="0"}', values: 0x10 1x200 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="1"}', values: 0x210 }
+      - { series: tracker_link_notes_oldest_seconds, values: 0+5x60 0x150 }
+      - { series: tracker_failed_scans_waiting, values: 0x10 2x50 0x150 }
+      - { series: 'connector_poll_failures_total{instance="c"}', values: 0x10 0+2x50 100x150 }
+      - { series: 'connector_files_total{result="malformed"}', values: 0x210 }
+      - { series: 'connector_records_total{result="skipped"}', values: 0x10 1x200 }
+      - { series: 'kafka_topic_partition_current_offset{topic="activity.v1", partition="0"}', values: 0x210 }
+      - { series: 'gateway_requests_total{outcome="not_recorded"}', values: 0x10 1x200 }
+      - { series: 'gateway_requests_total{outcome="answered"}', values: 0x210 }
+      - { series: 'gateway_requests_total{outcome="provider_failed"}', values: 0x10 1x200 }
+      # Such as "quota used up".
+      - { series: 'gateway_requests_total{outcome="provider_refused"}', values: 0x10 4x200 }
+      - { series: hikaricp_connections_pending, values: 0x10 4x50 0x150 }
+    promql_expr_test:
+      - { expr: 'count(ALERTS{alertstate="firing"})', eval_time: 45s, exp_samples: [] }
+      - expr: 'count by (alertname) (ALERTS{alertstate="firing"})'
+        eval_time: 4m
+        exp_samples:
+          - { labels: '{alertname="NewDeadLetter"}', value: 1 }
+          - { labels: '{alertname="LinkingBehind"}', value: 1 }
+          - { labels: '{alertname="FilesCannotBeScanned"}', value: 1 }
+          - { labels: '{alertname="ConnectorStuck"}', value: 1 }
+          - { labels: '{alertname="LogsNotUnderstood"}', value: 1 }
+          - { labels: '{alertname="PromptsRefused"}', value: 1 }
+          - { labels: '{alertname="ProviderFailing"}', value: 1 }
+          - { labels: '{alertname="DatabaseConnectionsUsedUp"}', value: 1 }
+      - { expr: 'count(ALERTS{alertstate="firing"})', eval_time: 16m, exp_samples: [] }

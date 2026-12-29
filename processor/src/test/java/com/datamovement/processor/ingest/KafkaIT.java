@@ -276,6 +276,26 @@ class KafkaIT extends IntegrationTest {
     }
 
     @Test
+    void countsStoredAndDuplicateEventsAndTheirDelay() {
+        awaitIdle();
+        double reads = metric("tracker_events_stored_total{action=\"OBJECT_READ\"}");
+        double duplicates = metric("tracker_events_duplicate_total");
+        double delays = metric("tracker_event_delay_seconds_count");
+        String read = read("s3:counted", YASH_AWS, 5, "prod-data/a.csv", null);
+        send(read);
+        send("not an event"); // becomes a dead letter, which Kafka itself counts
+        send(read);
+        awaitDone(send(read("s3:counted2", YASH_AWS, 5, "prod-data/a.csv", null)));
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            assertThat(metric("tracker_events_stored_total{action=\"OBJECT_READ\"}")).isEqualTo(reads + 2);
+            assertThat(metric("tracker_events_duplicate_total")).isEqualTo(duplicates + 1);
+            assertThat(metric("tracker_event_delay_seconds_count")).isEqualTo(delays + 3);
+        });
+        assertThat(metric("tracker_events_stored_total{action=\"OBJECT_DELETED\"}")).as("known from the start").isNotNaN();
+    }
+
+    @Test
     void replayFailsIfThereIsNoDeadLetterTopic() {
         String brokers = String.valueOf(kafkaAdmin.getConfigurationProperties().get("bootstrap.servers"))
                 .replaceAll("[\\[\\]]", "");

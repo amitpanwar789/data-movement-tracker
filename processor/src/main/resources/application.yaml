@@ -11,7 +11,7 @@ spring:
     hikari:
       connection-timeout: 5000
       # Enough for every Kafka consumer and linking worker, plus the scan retries and the API.
-      maximum-pool-size: 20
+      maximum-pool-size: ${DB_POOL_SIZE:20}
       data-source-properties:
         logServerErrorDetail: false
         # Seconds. Without a limit, a database that stops answering would hang the processor for ever.
@@ -56,8 +56,13 @@ spring:
       ack-mode: record
       # Threads. More than the number of partitions brings nothing.
       concurrency: ${KAFKA_CONSUMERS:4}
+  # One thread for scan retries, which can take long, and one for reading the gauges.
+  task.scheduling.pool.size: 2
   jackson:
     property-naming-strategy: SNAKE_CASE
+
+management:
+  endpoints.web.exposure.include: health,prometheus
 
 tracker:
   kafka-topic: ${KAFKA_TOPIC:activity.v1}

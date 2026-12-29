@@ -46,14 +46,13 @@ class LinkTodo {
                 .optional();
     }
 
-    /** Replaces the note by one note for each item. */
+    /** Replaces the note by one note for each item. They keep its age. */
     void split(Note note, List<UUID> items) {
         jdbc.sql("""
-                INSERT INTO link_todo (note_type, event_id, item_id)
-                SELECT :type, :eventId, unnest(CAST(:items AS uuid[]))
+                INSERT INTO link_todo (note_type, event_id, item_id, created_at)
+                SELECT note_type, event_id, unnest(CAST(:items AS uuid[])), created_at FROM link_todo WHERE id = :id
                 """)
-                .param("type", note.noteType().name())
-                .param("eventId", note.eventId())
+                .param("id", note.id())
                 .param("items", items.stream().map(UUID::toString).toArray(String[]::new))
                 .update();
         delete(note);

@@ -3,6 +3,7 @@ package com.datamovement.processor.scan;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.datamovement.processor.TestData;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -20,7 +21,7 @@ class FileScannerTest {
     private final Fingerprinter fingerprinter = new Fingerprinter(TestData.properties(Path.of("."), Path.of(".")));
 
     private ScanResult scan(String key, ObjectStore store) {
-        return new FileScanner(store, fingerprinter).scan("s3:1", "b", key, "v1");
+        return new FileScanner(store, fingerprinter, new SimpleMeterRegistry()).scan("s3:1", "b", key, "v1");
     }
 
     private static ObjectStore containing(byte[] content) {

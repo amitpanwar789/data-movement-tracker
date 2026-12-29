@@ -6,7 +6,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "contracts"))
 from generate_pii_cases import make_aadhaar, make_card, make_pan  # noqa: E402,F401
 
-API, GATEWAY, FAKE_AI = "http://127.0.0.1:8080", "http://127.0.0.1:8081", "http://127.0.0.1:8082"
+# The UI's address also serves the processor's API.
+API, GATEWAY, FAKE_AI = "http://127.0.0.1:3000", "http://127.0.0.1:8081", "http://127.0.0.1:8082"
 RNG = random.SystemRandom()
 
 

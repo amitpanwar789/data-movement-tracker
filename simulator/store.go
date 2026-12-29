@@ -111,13 +111,10 @@ func (s *store) put(eventName, person string, target object, content []byte, sou
 	at := s.now()
 	// The version ID is the time, always 13 digits, so the newest version sorts last.
 	version := fmt.Sprintf("v%d", at.UnixMilli())
-	dir := s.objects
-	for part := range strings.SplitSeq(target.Bucket+"/"+target.Key, "/") {
-		dir = filepath.Join(dir, part)
-		if err := makeDir(dir); err != nil {
-			return step{}, err
-		}
+	if err := makeDirs(s.objects, target); err != nil {
+		return step{}, err
 	}
+	dir := filepath.Join(s.objects, target.Bucket, filepath.FromSlash(target.Key))
 	if err := writeFile(dir, version, content); err != nil {
 		return step{}, err
 	}
@@ -192,6 +189,18 @@ func makeDir(dir string) error {
 		return err
 	}
 	_ = os.Chmod(dir, 0o755) // only needed under a strict umask, and some mounted folders refuse it
+	return nil
+}
+
+// makeDirs creates the folder that holds the versions of o.
+func makeDirs(root string, o object) error {
+	dir := root
+	for part := range strings.SplitSeq(o.Bucket+"/"+o.Key, "/") {
+		dir = filepath.Join(dir, part)
+		if err := makeDir(dir); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

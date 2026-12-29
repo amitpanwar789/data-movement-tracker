@@ -3,9 +3,14 @@ name: data-movement-tracker
 # "restart" brings a crashed service back. The named volumes keep data when containers are replaced;
 # "docker compose down -v" deletes them.
 
+# Without a limit, logs would fill the disk.
+x-service: &service
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
 services:
   postgres:
-    restart: unless-stopped
+    <<: *service
     image: postgres:16-alpine
     environment: { POSTGRES_DB: tracker, POSTGRES_USER: tracker, POSTGRES_PASSWORD: tracker }
     ports: ["127.0.0.1:15432:5432"]
@@ -16,7 +21,7 @@ services:
       retries: 30
 
   kafka:
-    restart: unless-stopped
+    <<: *service
     image: apache/kafka:4.4.0
     environment:
       KAFKA_NODE_ID: 1
@@ -32,6 +37,9 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # 30 days. By default Kafka forgets the processor's position after 7 days, just as it deletes the
+      # events, and then nobody could tell that some were lost.
+      KAFKA_OFFSETS_RETENTION_MINUTES: 43200
     ports: ["127.0.0.1:9092:9092"]
     volumes: ["kafka-data:/var/lib/kafka/data"]
     healthcheck:
@@ -43,25 +51,26 @@ services:
   create-topic:
     image: apache/kafka:4.4.0
     restart: on-failure
+    environment: { PARTITIONS: "${PARTITIONS:-4}" }
     # Dead letters are kept until someone deletes them, and may be slightly larger than the original.
     command:
       - sh
       - -ec
       - |
         topics="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092"
-        $$topics --create --if-not-exists --partitions 4 --topic activity.v1
-        $$topics --create --if-not-exists --partitions 4 --topic activity.v1.dlq --config retention.ms=-1 --config max.message.bytes=2097152
-        # Topics made by an older version of this file have one partition. The order of events does not
-        # matter to the processor, so partitions can be added at any time.
+        $$topics --create --if-not-exists --partitions $$PARTITIONS --topic activity.v1
+        $$topics --create --if-not-exists --partitions $$PARTITIONS --topic activity.v1.dlq --config retention.ms=-1 --config max.message.bytes=2097152
+        # The order of events does not matter to the processor, so partitions can be added at any time.
         for topic in activity.v1 activity.v1.dlq; do
-          if $$topics --describe --topic $$topic | grep -q "PartitionCount: 1\b"; then
-            $$topics --alter --partitions 4 --topic $$topic
-          fi
+          now=$$($$topics --describe --topic $$topic | sed -n 's/.*PartitionCount: \([0-9]*\).*/\1/p')
+          [ "$$now" -ge "$$PARTITIONS" ] || $$topics --alter --partitions $$PARTITIONS --topic $$topic
         done
     depends_on: { kafka: { condition: service_healthy } }
 
+  # It has no port on your machine, so that several can run: docker compose up -d --scale processor=3
+  # The UI's address also serves its API: http://localhost:3000/api/alerts
   processor:
-    restart: unless-stopped
+    <<: *service
     build: ./processor
     environment:
       KAFKA_BROKERS: kafka:19092
@@ -69,8 +78,13 @@ services:
       FINGERPRINT_KEY: ${FINGERPRINT_KEY:-local-demo-fingerprint-key}
       CONFIG_DIR: /config
       OBJECTS_DIR: /objects
+      KAFKA_CONSUMERS: ${KAFKA_CONSUMERS:-4}
+      LINK_WORKERS: ${LINK_WORKERS:-4}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # JSON, like the other services
+    # Java takes half of this for its data. 0 means no limit, so half of all the memory that Docker has.
+    mem_limit: ${PROCESSOR_MEMORY:-0}
     volumes: ["./config:/config:ro", "./runtime/objects:/objects:ro"]
-    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
       create-topic: { condition: service_completed_successfully }
@@ -80,7 +94,7 @@ services:
       retries: 40
 
   ai-gateway:
-    restart: unless-stopped
+    <<: *service
     build: ./ai-gateway
     environment:
       KAFKA_BROKERS: kafka:19092
@@ -99,7 +113,7 @@ services:
       retries: 20
 
   fake-ai:
-    restart: unless-stopped
+    <<: *service
     build: ./fake-ai
     ports: ["127.0.0.1:8082:8082"]
     healthcheck:
@@ -108,18 +122,22 @@ services:
       retries: 20
 
   s3-connector:
-    restart: unless-stopped
+    <<: *service
     build: ./s3-connector
     environment:
       KAFKA_BROKERS: kafka:19092
       INBOX_DIR: /inbox
     volumes: ["./runtime/inbox:/inbox:ro"]
     depends_on: { create-topic: { condition: service_completed_successfully } }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9100/healthz"]
+      interval: 3s
+      retries: 20
 
   # Demo only: stands in for AWS by writing the files and logs that the services above read.
   # It has no port on your machine; the UI reaches it through nginx.
   simulator:
-    restart: unless-stopped
+    <<: *service
     build: ./simulator
     environment:
       INBOX_DIR: /inbox
@@ -132,7 +150,7 @@ services:
 
   # Open http://localhost:3000
   frontend:
-    restart: unless-stopped
+    <<: *service
     build: ./frontend
     ports: ["127.0.0.1:3000:8080"]
     healthcheck:
@@ -140,6 +158,52 @@ services:
       interval: 3s
       retries: 20
 
+  # Reports the queue length and the progress of the processor, also while the processor is down.
+  kafka-exporter:
+    <<: *service
+    image: danielqsj/kafka-exporter:v1.12.0
+    command: ["--kafka.server=kafka:19092", "--topic.filter=^activity", "--group.filter=^processor$$"]
+    depends_on: { kafka: { condition: service_healthy } }
+
+  # Collects the numbers and decides about alerts. Open http://localhost:9090/alerts
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.17.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes: ["./monitoring:/etc/prometheus:ro", "prometheus-data:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 3s
+      retries: 20
+
+  # Shows them. Open http://localhost:3001
+  grafana:
+    <<: *service
+    image: grafana/grafana:13.4.1
+    environment:
+      # Everybody on this machine may look, and nobody can log in. The dashboard is a file in monitoring/.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/dashboard.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./monitoring/grafana/provider.yml:/etc/grafana/provisioning/dashboards/provider.yml:ro
+      - ./monitoring/grafana/dashboard.json:/dashboards/dashboard.json:ro
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on: { prometheus: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3000/api/health"]
+      interval: 3s
+      retries: 40
+
 volumes:
   postgres-data:
   kafka-data:
+  prometheus-data:

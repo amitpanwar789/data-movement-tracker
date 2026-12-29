@@ -15,6 +15,7 @@ type connector struct {
 	mapper         mapper
 	kafka          *kgo.Client
 	publishTimeout time.Duration
+	metrics        *metrics
 	log            *slog.Logger
 }
 
@@ -35,6 +36,7 @@ func (c *connector) run(ctx context.Context, interval time.Duration) {
 	defer ticker.Stop()
 	for {
 		if err := c.drain(ctx); err != nil && ctx.Err() == nil {
+			c.metrics.pollFailures.Inc()
 			c.log.Error("poll failed, will retry", "error", err)
 		}
 		select {
@@ -68,9 +70,11 @@ func (c *connector) drain(ctx context.Context) error {
 // publish sends the batch's events and waits until Kafka has confirmed all of them.
 func (c *connector) publish(ctx context.Context, b *batch) (int, error) {
 	var messages []*kgo.Record
+	skipped := 0
 	for i, raw := range b.Records {
 		e, err := c.mapper.toEvent(raw)
 		if err != nil {
+			skipped++
 			c.log.Warn("record skipped", "file", b.Name, "index", i, "reason", err)
 			continue
 		}
@@ -85,5 +89,13 @@ func (c *connector) publish(ctx context.Context, b *batch) (int, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.publishTimeout)
 	defer cancel()
-	return len(messages), c.kafka.ProduceSync(ctx, messages...).FirstErr()
+	if err := c.kafka.ProduceSync(ctx, messages...).FirstErr(); err != nil {
+		return 0, err
+	}
+	// Counted only now, because a batch that fails is published again as a whole.
+	c.metrics.records.WithLabelValues("published").Add(float64(len(messages)))
+	c.metrics.records.WithLabelValues("skipped").Add(float64(skipped))
+	c.metrics.records.WithLabelValues("ignored").Add(float64(len(b.Records) - len(messages) - skipped))
+	c.metrics.files.WithLabelValues("published").Inc()
+	return len(messages), nil
 }

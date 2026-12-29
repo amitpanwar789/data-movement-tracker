@@ -20,6 +20,7 @@ import (
 
 type config struct {
 	listenAddr      string
+	metricsAddr     string
 	brokers         []string
 	topic           string
 	configDir       string
@@ -39,6 +40,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	cfg := config{
 		listenAddr:      env("LISTEN_ADDR", ":8081"),
+		metricsAddr:     env("METRICS_ADDR", ":9100"),
 		brokers:         strings.Split(env("KAFKA_BROKERS", "localhost:9092"), ","),
 		topic:           env("KAFKA_TOPIC", "activity.v1"),
 		configDir:       env("CONFIG_DIR", "../config"),
@@ -58,7 +60,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 }
 
 // run connects the parts and serves until ctx is cancelled.
-func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) error {
+func run(ctx context.Context, cfg config, ln, metricsLn net.Listener, log *slog.Logger) error {
 	policies, err := loadPolicies(filepath.Join(cfg.configDir, "policies.yaml"))
 	if err != nil {
 		return err
@@ -73,7 +75,9 @@ func run(ctx context.Context, cfg config, ln net.Listener, log *slog.Logger) err
 	}
 	defer kafka.Close()
 
-	g := &gateway{cfg: cfg, keys: keys, policies: policies, kafka: kafka, upstream: newUpstreamClient(cfg.upstreamTimeout), log: log}
+	m := newMetrics()
+	go m.serve(ctx, metricsLn, log)
+	g := &gateway{cfg: cfg, keys: keys, policies: policies, kafka: kafka, upstream: newUpstreamClient(cfg.upstreamTimeout), metrics: m, log: log}
 	srv := &http.Server{
 		Handler:           g.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -121,5 +125,10 @@ func start(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	defer ln.Close()
-	return run(ctx, cfg, ln, log)
+	metricsLn, err := net.Listen("tcp", cfg.metricsAddr)
+	if err != nil {
+		return err
+	}
+	defer metricsLn.Close()
+	return run(ctx, cfg, ln, metricsLn, log)
 }

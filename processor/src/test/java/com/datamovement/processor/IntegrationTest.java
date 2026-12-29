@@ -1,5 +1,7 @@
 package com.datamovement.processor;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.datamovement.processor.ingest.EventParser;
 import com.datamovement.processor.ingest.EventProcessor;
 import com.datamovement.processor.lineage.Linker;
@@ -17,8 +19,8 @@ import java.util.TreeMap;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -27,6 +29,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.core.type.TypeReference;
@@ -39,7 +42,9 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
         "FINGERPRINT_KEY=" + TestData.KEY,
         // Tests start scan retries and linking themselves.
-        "SCAN_RETRY_SECONDS=3600", "LINK_WORKERS=0"})
+        "SCAN_RETRY_SECONDS=3600", "LINK_WORKERS=0",
+        // Spring Boot turns this off in tests.
+        "management.prometheus.metrics.export.enabled=true"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Containers.class)
 public abstract class IntegrationTest {
@@ -210,6 +215,17 @@ public abstract class IntegrationTest {
         object.put("key", path.substring(slash + 1));
         object.put("version_id", version);
         return object;
+    }
+
+    @Autowired
+    private MockMvcTester metrics;
+
+    /** One number of the page that Prometheus reads, by its full name with labels. */
+    protected double metric(String name) {
+        String page = new String(metrics.get().uri("/actuator/prometheus").exchange().getResponse().getContentAsByteArray(), UTF_8);
+        return page.lines().filter(line -> line.startsWith(name + " "))
+                .mapToDouble(line -> Double.parseDouble(line.substring(name.length() + 1)))
+                .findFirst().orElseThrow(() -> new AssertionError(name + " is not in\n" + page));
     }
 
     // ---- Looking at the result. Artifact ids are random, so links are described by event id.

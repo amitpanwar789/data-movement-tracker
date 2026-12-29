@@ -35,13 +35,16 @@ public class EventProcessor {
         this.alerts = alerts;
     }
 
-    /** All changes for one event, and the note for the linking workers, commit together or not at all. */
+    /**
+     * All changes for one event, and the note for the linking workers, commit together or not at all.
+     * Returns false for a duplicate, which changes nothing.
+     */
     @Transactional
-    public void process(ActivityEvent event, String payload) {
+    public boolean process(ActivityEvent event, String payload) {
         String personId = identities.personFor(event.actor().rawId());
         if (!repository.insertEvent(event, personId, payload)) {
             log.info("Ignored duplicate event {}", event.eventId());
-            return;
+            return false;
         }
         switch (event.action()) {
             case OBJECT_UPLOADED, OBJECT_COPIED -> storeFile(event, personId);
@@ -56,6 +59,7 @@ public class EventProcessor {
             case PROMPT_SUBMITTED -> storePrompt(event, personId);
         }
         log.info("Processed event {} ({})", event.eventId(), event.action());
+        return true;
     }
 
     /** Adds the result of a late scan, then does what a successful scan would have done at first. */

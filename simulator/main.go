@@ -1,10 +1,12 @@
 // Command simulator is for demos only. It plays the part of AWS: it writes
 // generated files and CloudTrail-format logs into the folders that the real
-// components read, whenever the browser's Playground asks for it.
+// components read, whenever the browser's Playground asks for it. As
+// "simulator load" it does the same in large numbers, see load.go.
 package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -58,7 +60,18 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	s, err := openStore(env("INBOX_DIR", "../runtime/inbox"), env("OBJECTS_DIR", "../runtime/objects"))
+	open := func() (*store, error) {
+		return openStore(env("INBOX_DIR", "../runtime/inbox"), env("OBJECTS_DIR", "../runtime/objects"))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "load" {
+		if err := loadCommand(ctx, os.Args[2:], open, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	s, err := open()
 	var ln net.Listener
 	if err == nil {
 		ln, err = net.Listen("tcp", env("LISTEN_ADDR", ":8083"))

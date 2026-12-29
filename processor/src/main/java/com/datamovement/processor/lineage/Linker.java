@@ -3,10 +3,14 @@ package com.datamovement.processor.lineage;
 import com.datamovement.processor.Failures;
 import com.datamovement.processor.lineage.LinkTodo.Note;
 import com.datamovement.processor.lineage.ParentLink.Method;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,17 +33,23 @@ public class Linker {
     private final LineageRepository repository;
     private final ParentSelector selector;
     private final TransactionTemplate transaction;
+    private final Timer handled;
+    private final Counter failures;
 
-    Linker(LinkTodo todo, LineageRepository repository, ParentSelector selector, TransactionTemplate transaction) {
+    Linker(LinkTodo todo, LineageRepository repository, ParentSelector selector, TransactionTemplate transaction,
+            MeterRegistry registry) {
         this.todo = todo;
         this.repository = repository;
         this.selector = selector;
         this.transaction = transaction;
+        this.handled = Timer.builder("tracker.link.note").description("Handling one linking note").register(registry);
+        this.failures = Counter.builder("tracker.link.failures").description("Notes that failed and will be tried again").register(registry);
     }
 
     /** Returns false if no note is due. If this fails or the service dies, the note is still there. */
     public boolean linkNext() {
         AtomicReference<Note> taken = new AtomicReference<>();
+        long start = System.nanoTime();
         try {
             transaction.executeWithoutResult(status -> todo.take().ifPresent(note -> {
                 taken.set(note);
@@ -53,9 +63,15 @@ public class Linker {
             // Otherwise a note that always fails would be taken first each time, and block the others.
             log.warn("Linking for event {} failed at attempt {}, will try again: {}",
                     note.eventId(), note.attempts() + 1, Failures.describe(e));
+            failures.increment();
             todo.postpone(note);
+            return true;
         }
-        return taken.get() != null;
+        if (taken.get() == null) {
+            return false;
+        }
+        handled.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+        return true;
     }
 
     /** Links at most one item, so that a transaction is short and holds only one item, whatever the event. */

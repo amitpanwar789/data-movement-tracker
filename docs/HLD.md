@@ -22,7 +22,7 @@ We never see Y's laptop. We see the download, then compare what comes back with 
 - Web UI with a Playground (added after the first POC, see section 15)
 
 ### Out of scope for the POC (see section 13)
-Load tests, metrics dashboards, Kubernetes, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
+Kubernetes, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
 
 Do not build these early. Section 5 lists the few design choices that must be right now because they are costly to change later.
 
@@ -509,6 +509,7 @@ fake-ai/          Go
 processor/        Java, includes the Flyway migrations
 simulator/        Go, demo only
 frontend/         React, with its own browser tests in frontend/e2e
+monitoring/       alert rules with their tests, and the Grafana dashboard
 e2e/              end-to-end tests, CloudTrail fixtures and sample files
 docs/HLD.md       this document
 docker-compose.yml
@@ -591,18 +592,17 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 - While Postgres is down, later events wait. While a very large file is scanned (about 40 seconds for 900,000 PANs), later events in the same partition wait.
 - Four files like that at the same moment need about 1 GB of Java heap. With 700 MB the processor crashed again and again. It may use half of the memory that Docker has, so give Docker at least 4 GB.
 - An older version of the processor leaves no notes. Never run it next to this one; stop it first, as Docker Compose does.
-- During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. Nothing reports the length of `link_todo` yet.
+- During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. The dashboard shows how many notes wait, and the oldest one's age.
 - After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
 - Docker does not restart a service that is only unhealthy. Kubernetes would.
 
 ## 13. Next steps
 
-1. Make problems visible: Kafka lag, dead letters, failed scans, and the number and age of waiting notes
-2. Smaller list answers, so that opening a page cannot slow down the processing
-3. AWS mode (M4), with a time limit for every file download
-4. Bulk-download policy, and detecting when a bucket becomes public
-5. Multipart uploads, multiple parents and streaming AI responses
-6. Kubernetes
+1. Smaller list answers, so that opening a page cannot slow down the processing
+2. AWS mode (M4), with a time limit for every file download
+3. Bulk-download policy, and detecting when a bucket becomes public
+4. Multipart uploads, multiple parents and streaming AI responses
+5. Kubernetes
 
 ## 14. AWS setup for M4
 
@@ -635,3 +635,30 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 - **The simulator is a separate service**, so no demo code is in the real components. It only writes to the folders that stand in for AWS. Remove it, and the Playground, for real use.
 
 **Limits:** no login, lists show the newest 200 rows, and an alert cannot be marked as resolved yet.
+
+## 16. Monitoring
+
+```
+processor (every instance) --+
+ai-gateway ------------------+--> Prometheus --> alert rules
+s3-connector ----------------+         |
+kafka-exporter --------------+         +-------> Grafana dashboard
+```
+
+| Service | Reports |
+|---|---|
+| processor | Events saved and the time until they were, scans, linking notes, database connections, threads, memory, API times |
+| ai-gateway | Every request with exactly one outcome, the time for recording and for the AI provider |
+| s3-connector | Records and files by result, and files that wait |
+| kafka-exporter | The queue length and the processor's position in each partition |
+
+**Choices**
+- **Progress, not only health.** A service can be up while nothing moves, for example when one event is tried again and again. So the most important alert, `ProcessingStopped`, looks at the position in Kafka.
+- **The queue is measured from outside.** The processor cannot report its own queue while it is down. Kafka's own number is -1 for a partition where nothing was ever processed, so the rules calculate it from the positions.
+- **Unknown is not zero.** If the database fails or hangs, the processor reports "unknown" instead of its last number.
+- **A loss stays visible.** After Kafka deleted unprocessed events, the processor goes on without an error. `EventsLost` therefore stays for a day.
+- **Quiet when all is well.** Alerts wait a while, so that a restart, a short burst or one very large file raises nothing. Each alert says what to do.
+- **The metrics of the gateway have their own port**, because its callers have no business reading them.
+- **Logs** are JSON in every service, and Docker keeps 30 MB for each. There is no central log search and no tracing, which would be too heavy for this project.
+
+**Tests:** `monitoring/alerts.test.yml` tests every rule on made-up numbers, also that it does not fire too early. `e2e/test_monitoring.py` causes the real failures on the running system, and checks that every chart gets data.

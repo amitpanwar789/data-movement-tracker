@@ -61,6 +61,7 @@ type received struct{ auth, body string }
 type harness struct {
 	t       *testing.T
 	url     string
+	metrics string // address of the metrics page
 	cluster *kfake.Cluster
 	logs    *syncBuffer
 	stop    func()
@@ -136,9 +137,14 @@ func newHarness(t *testing.T, opt options) *harness {
 		t.Fatal(err)
 	}
 	h.url = "http://" + ln.Addr().String()
+	metricsLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.metrics = "http://" + metricsLn.Addr().String() + "/metrics"
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, ln, slog.New(slog.NewJSONHandler(h.logs, nil))) }()
+	go func() { done <- run(ctx, cfg, ln, metricsLn, slog.New(slog.NewJSONHandler(h.logs, nil))) }()
 	h.stop = sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -291,6 +297,90 @@ func TestAllowedPromptIsForwarded(t *testing.T) {
 	}
 	if age := time.Since(e.OccurredAt); e.Actor.RawID != "gwkey:yash-laptop" || age < 0 || age > time.Minute || e.OccurredAt.Location() != time.UTC {
 		t.Errorf("unexpected event: %+v", e)
+	}
+}
+
+// checkMetrics compares lines of the metrics page. It waits a little, because a
+// request is counted just after its answer was sent.
+func (h *harness) checkMetrics(want ...string) {
+	h.t.Helper()
+	var page string
+	for range 100 {
+		resp, err := http.Get(h.metrics)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		page = "\n" + string(data)
+		if !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(page, "\n"+line+"\n") }) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.t.Errorf("want %q in\n%s", want, page)
+}
+
+func TestEveryRequestIsCountedOnce(t *testing.T) {
+	fail := 0
+	h := newHarness(t, options{upstream: func(w http.ResponseWriter, _ *http.Request) {
+		if fail != 0 {
+			w.WriteHeader(fail)
+			return
+		}
+		io.WriteString(w, chatReply)
+	}})
+	count := func(outcome string, n int) string {
+		return fmt.Sprintf(`gateway_requests_total{outcome="%s"} %d`, outcome, n)
+	}
+	// Prometheus must know every number before the first request, or it misses the first increase.
+	h.checkMetrics(count(answered, 0), count(blocked, 0), count(notRecorded, 0), count(providerFailed, 0))
+
+	h.chat(userMessage(t, "hello"))
+	h.chat(userMessage(t, "hello again"))
+	h.chat(userMessage(t, strings.Join(pans, " ")))
+	h.chat("{}")
+	h.post("Bearer wrong", userMessage(t, "hello"))
+	fail = http.StatusInternalServerError
+	h.chat(userMessage(t, "hello"))
+	fail = http.StatusTooManyRequests
+	h.chat(userMessage(t, "hello"))
+	h.cluster.Close()
+	h.chat(userMessage(t, "hello"))
+
+	h.checkMetrics(count(answered, 2), count(blocked, 1), count(invalid, 1), count(unauthorized, 1),
+		count(providerFailed, 1), count(refused, 1), count(notRecorded, 1), count(abandoned, 0),
+		"gateway_record_seconds_count 6", "gateway_provider_seconds_count 4", "gateway_requests_in_flight 0")
+}
+
+func TestACallerWhoHangsUpIsNoProviderFailure(t *testing.T) {
+	reached := make(chan bool)
+	h := newHarness(t, options{upstream: func(_ http.ResponseWriter, r *http.Request) {
+		close(reached)
+		<-r.Context().Done()
+	}})
+	ctx, hangUp := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, "POST", h.url+"/v1/chat/completions", strings.NewReader(userMessage(t, "hello")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+userKey)
+	go func() { <-reached; hangUp() }()
+	if _, err := http.DefaultClient.Do(req); err == nil {
+		t.Fatal("the request was answered")
+	}
+	h.checkMetrics(`gateway_requests_total{outcome="abandoned"} 1`, `gateway_requests_total{outcome="provider_failed"} 0`)
+}
+
+func TestMetricsAreNotOnThePublicPort(t *testing.T) {
+	h := newHarness(t, options{})
+	resp, err := http.Get(h.url + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("got %d, want 404", resp.StatusCode)
 	}
 }
 
@@ -595,7 +685,7 @@ func TestHealthAndCleanStop(t *testing.T) {
 
 func TestInvalidConfigStopsStartup(t *testing.T) {
 	cfg := config{configDir: t.TempDir(), brokers: []string{"localhost:1"}, topic: topic}
-	if err := run(t.Context(), cfg, nil, slog.New(slog.DiscardHandler)); err == nil {
+	if err := run(t.Context(), cfg, nil, nil, slog.New(slog.DiscardHandler)); err == nil {
 		t.Error("the gateway started without its config files")
 	}
 }

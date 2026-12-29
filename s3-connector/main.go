@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -15,6 +16,7 @@ import (
 type config struct {
 	brokers        []string
 	topic          string
+	metricsAddr    string
 	inboxDir       string
 	pollInterval   time.Duration
 	publishTimeout time.Duration
@@ -41,6 +43,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	return config{
 		brokers:        strings.Split(env("KAFKA_BROKERS", "localhost:9092"), ","),
 		topic:          env("KAFKA_TOPIC", "activity.v1"),
+		metricsAddr:    env("METRICS_ADDR", ":9100"),
 		inboxDir:       env("INBOX_DIR", "../runtime/inbox"),
 		pollInterval:   interval,
 		publishTimeout: 10 * time.Second,
@@ -49,18 +52,21 @@ func loadConfig(getenv func(string) string) (config, error) {
 }
 
 // run connects the parts and works until ctx is cancelled.
-func run(ctx context.Context, cfg config, log *slog.Logger) error {
+func run(ctx context.Context, cfg config, metricsLn net.Listener, log *slog.Logger) error {
 	kafka, err := newKafkaClient(cfg)
 	if err != nil {
 		return err
 	}
 	defer kafka.Close()
 
+	m := newMetrics()
+	go m.serve(ctx, metricsLn, log)
 	c := &connector{
-		source:         newFolderSource(cfg.inboxDir, log),
+		source:         newFolderSource(cfg.inboxDir, m, log),
 		mapper:         mapper{ignored: cfg.ignored, log: log},
 		kafka:          kafka,
 		publishTimeout: cfg.publishTimeout,
+		metrics:        m,
 		log:            log,
 	}
 	log.Info("s3-connector started", "inbox", cfg.inboxDir, "topic", cfg.topic)
@@ -74,12 +80,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := loadConfig(os.Getenv)
-	if err == nil {
-		err = run(ctx, cfg, log)
-	}
-	if err != nil {
+	if err := start(ctx, log); err != nil {
 		log.Error("s3-connector failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func start(ctx context.Context, log *slog.Logger) error {
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	metricsLn, err := net.Listen("tcp", cfg.metricsAddr)
+	if err != nil {
+		return err
+	}
+	return run(ctx, cfg, metricsLn, log)
 }

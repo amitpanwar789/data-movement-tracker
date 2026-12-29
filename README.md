@@ -47,7 +47,7 @@ curl -s http://localhost:8081/v1/chat/completions -H "Authorization: Bearer demo
 See the alerts:
 
 ```bash
-curl -s http://localhost:8080/api/alerts
+curl -s http://localhost:3000/api/alerts
 ```
 
 | Endpoint | Shows |
@@ -104,6 +104,47 @@ make replay-dlq
 ```
 
 Kafka and Postgres run as single copies on your machine, so this protects against crashes but not against losing the disk. [Section 12 of the design](docs/HLD.md#12-failure-handling) has the details.
+
+## Monitoring
+
+| Address | Shows |
+|---|---|
+| **http://localhost:3001** | Grafana: one dashboard, from "is everything all right?" to "what is the limit?" |
+| http://localhost:9090/alerts | Prometheus: every alert rule, and what to do when it fires |
+
+Every service reports numbers, and Prometheus collects them every 5 seconds. The alerts are in `monitoring/alerts.yml`. These matter most:
+
+| Alert | Means |
+|---|---|
+| `ProcessingStopped` | Events wait in a partition, and none was processed for 2 minutes. It also fires when every service looks healthy |
+| `ProcessingTooSlow` | More events arrive than are processed |
+| `EventsLost` | Kafka deleted events before they were processed |
+| `LinkingBehind` | Alerts may not show their source yet |
+| `ProcessorDown`, `ServiceDown`, `DatabaseDown`, `ServiceKeepsRestarting` | Something is broken |
+
+Alerts are only shown. Sending them by e-mail or Slack needs Prometheus Alertmanager and an address of yours.
+
+See it work: stop the processor, put some load on the system, watch the queue grow, and start the processor again.
+
+```bash
+docker compose stop processor
+```
+
+```bash
+docker compose exec simulator simulator load s3 -rate 200 -seconds 60
+```
+
+```bash
+docker compose start processor
+```
+
+This causes nine kinds of failures and checks that the right alerts fire and go away. It takes about 20 minutes:
+
+```bash
+make monitoring
+```
+
+[Section 16 of the design](docs/HLD.md#16-monitoring) explains the choices.
 
 ## Design choices
 

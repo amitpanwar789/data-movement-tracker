@@ -1,0 +1,152 @@
+# Every alert has a unit test in alerts.test.yml, and test_monitoring.py causes the real failures.
+# "critical": data may be unwatched or lost. "warning": look at it soon.
+groups:
+  - name: calculated
+    rules:
+      # How far the processor is in each partition. Kafka reports -1, or nothing, until the first event of a
+      # partition is done. Then the position is the oldest event that Kafka still has.
+      - record: tracker:position
+        expr: |
+          sum by (partition) (kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1"} >= 0)
+          or sum by (partition) (kafka_topic_partition_oldest_offset{topic="activity.v1"})
+      - record: tracker:events_waiting
+        expr: sum by (partition) (kafka_topic_partition_current_offset{topic="activity.v1"}) - tracker:position
+      # Kafka deletes events after 7 days, also those that nobody has processed.
+      - record: tracker:events_lost
+        expr: clamp_min(sum by (partition) (kafka_topic_partition_oldest_offset{topic="activity.v1"}) - tracker:position, 0)
+
+  - name: alerts
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"ai-gateway|s3-connector"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} does not answer"
+          action: "Run: docker compose ps, then docker compose logs {{ $labels.job }}"
+
+      # The processor is found through Docker's DNS, so when it is down there is no "up" to look at.
+      - alert: ProcessorDown
+        expr: absent(up{job="processor"} == 1)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "No processor is running. Events wait in Kafka, for at most 7 days"
+          action: "Run: docker compose logs processor"
+
+      - alert: KafkaDown
+        expr: absent_over_time(kafka_topic_partition_current_offset{topic="activity.v1"}[30s])
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Kafka does not answer. The gateway refuses prompts, and CloudTrail files wait"
+          action: "Run: docker compose logs kafka, or kafka-exporter if Kafka itself is fine"
+
+      # Each crash may be too short for the alerts above.
+      - alert: ServiceKeepsRestarting
+        expr: max by (job) (changes(process_start_time_seconds[10m])) >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} restarted {{ $value }} times in 10 minutes"
+          action: "Look at the last lines before a restart: docker compose logs {{ $labels.job }}"
+
+      - alert: DatabaseDown
+        expr: max(tracker_database_up) == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "The processor gets no answer from Postgres. Events wait in Kafka"
+          action: "Run: docker compose logs postgres"
+
+      # The most important one: everything may look healthy while nothing moves.
+      - alert: ProcessingStopped
+        expr: tracker:events_waiting > 0 and delta(tracker:position[1m]) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} events wait in partition {{ $labels.partition }}, and none was processed for 2 minutes"
+          action: "Look for the event that is tried again and again: docker compose logs processor"
+
+      - alert: ProcessingTooSlow
+        expr: |
+          sum(tracker:events_waiting) / (sum(delta(tracker:position[5m])) / 300) > 300
+          and sum(tracker:events_waiting) > 1000 and sum(delta(tracker:position[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "At the present speed it takes {{ $value | humanizeDuration }} to process the events that wait"
+          action: "See 'What is the limit?' on the dashboard, and section 17 of docs/HLD.md"
+
+      # Stays for a day, because a restarted processor continues as if nothing had happened.
+      - alert: EventsLost
+        expr: sum(max_over_time(tracker:events_lost[1d])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Kafka deleted at least {{ $value }} events before they were processed"
+          action: "Send the CloudTrail logs of that time again. Repeated events do no harm"
+
+      - alert: NewDeadLetter
+        expr: sum(increase(kafka_topic_partition_current_offset{topic="activity.v1.dlq"}[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "An event could not be processed and was put aside"
+          action: "Run: make dlq. After fixing the cause: make replay-dlq"
+
+      - alert: LinkingBehind
+        expr: max(tracker_link_notes_oldest_seconds) > 120
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest linking note has waited {{ $value | humanizeDuration }}. Alerts may not show their source yet"
+          action: "Look for 'Linking for event ... failed': docker compose logs processor"
+
+      - alert: FilesCannotBeScanned
+        expr: max(tracker_failed_scans_waiting) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} files could not be fetched, so sensitive data in them is not known"
+          action: "Look for 'Could not fetch the file': docker compose logs processor"
+
+      # It fails when Kafka is down, or when it cannot read the inbox. Then it does not even know what waits.
+      - alert: ConnectorStuck
+        expr: increase(connector_poll_failures_total[1m]) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "The connector cannot read or publish the CloudTrail files, so S3 is not watched"
+          action: "Run: docker compose logs s3-connector"
+
+      - alert: LogsNotUnderstood
+        expr: |
+          sum(increase(connector_files_total{result="malformed"}[10m]))
+            + sum(increase(connector_records_total{result="skipped"}[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "CloudTrail files or records could not be used, so some S3 activity is not known"
+          action: "Look for 'skipped': docker compose logs s3-connector. Is versioning on for every bucket?"
+
+      - alert: PromptsRefused
+        expr: sum(increase(gateway_requests_total{outcome="not_recorded"}[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The gateway refuses prompts, because Kafka does not confirm the record"
+          action: "Run: docker compose logs kafka"
+
+      - alert: ProviderFailing
+        expr: |
+          sum(increase(gateway_requests_total{outcome=~"provider_.*"}[5m]))
+            / sum(increase(gateway_requests_total{outcome=~"provider_.*|answered"}[5m])) > 0.1
+          and sum(increase(gateway_requests_total{outcome=~"provider_.*"}[5m])) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the prompts get an error from the AI provider, or no answer"
+          action: "Run: docker compose logs ai-gateway. If the provider refuses prompts: check the key, the quota and the model name"
+
+      - alert: DatabaseConnectionsUsedUp
+        expr: max(hikaricp_connections_pending) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} threads wait for a database connection"
+          action: "Look for slow queries. DB_POOL_SIZE raises the limit, but all processors together must stay below 100"

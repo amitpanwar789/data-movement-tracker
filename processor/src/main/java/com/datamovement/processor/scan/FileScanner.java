@@ -1,14 +1,19 @@
 package com.datamovement.processor.scan;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -23,13 +28,25 @@ public class FileScanner {
 
     private final ObjectStore store;
     private final Fingerprinter fingerprinter;
+    private final Map<ScanStatus, Timer> timers = new EnumMap<>(ScanStatus.class);
 
-    public FileScanner(ObjectStore store, Fingerprinter fingerprinter) {
+    public FileScanner(ObjectStore store, Fingerprinter fingerprinter, MeterRegistry registry) {
         this.store = store;
         this.fingerprinter = fingerprinter;
+        for (ScanStatus status : ScanStatus.values()) {
+            timers.put(status, Timer.builder("tracker.scan").description("Fetching and scanning one file, by result")
+                    .tag("status", status.name()).register(registry));
+        }
     }
 
     public ScanResult scan(String eventId, String bucket, String key, String versionId) {
+        long start = System.nanoTime();
+        ScanResult result = fetchAndScan(eventId, bucket, key, versionId);
+        timers.get(result.status()).record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+        return result;
+    }
+
+    private ScanResult fetchAndScan(String eventId, String bucket, String key, String versionId) {
         String extension = key.substring(key.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         if (!EXTENSIONS.contains(extension)) {
             return ScanResult.notScanned(ScanStatus.SKIPPED);

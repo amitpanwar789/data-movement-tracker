@@ -7,6 +7,7 @@ import static org.awaitility.Awaitility.await;
 import com.datamovement.processor.IntegrationTest;
 import com.datamovement.processor.TrackerProperties;
 import com.datamovement.processor.ingest.ScanRetrier;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -110,7 +111,7 @@ class LinkWorkersIT extends IntegrationTest {
                 return super.select(candidates, childValues);
             }
         };
-        Linker slow = new Linker(todo, repository, slowSelector, transaction);
+        Linker slow = new Linker(todo, repository, slowSelector, transaction, new SimpleMeterRegistry());
         CompletableFuture<Boolean> first = CompletableFuture.supplyAsync(slow::linkNext);
         assertThat(searched.await(10, TimeUnit.SECONDS)).isTrue();
 

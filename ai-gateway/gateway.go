@@ -28,6 +28,7 @@ type gateway struct {
 	policies []policy
 	kafka    *kgo.Client
 	upstream *http.Client
+	metrics  *metrics
 	log      *slog.Logger
 }
 
@@ -53,31 +54,36 @@ func newUpstreamClient(timeout time.Duration) *http.Client {
 func (g *gateway) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
-	mux.HandleFunc("POST /v1/chat/completions", g.chat)
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		g.metrics.inFlight.Inc()
+		defer g.metrics.inFlight.Dec()
+		g.metrics.requests.WithLabelValues(g.chat(w, r)).Inc()
+	})
 	return mux
 }
 
-func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
+// chat handles one request and returns its outcome, for the metrics.
+func (g *gateway) chat(w http.ResponseWriter, r *http.Request) string {
 	scheme, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	user := findKey(g.keys, secret)
 	if user == "" || !strings.EqualFold(scheme, "Bearer") {
 		writeError(w, http.StatusUnauthorized, apiError{Type: "authentication_error", Message: "unknown gateway key"})
-		return
+		return unauthorized
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		writeError(w, http.StatusRequestEntityTooLarge, apiError{Type: "invalid_request_error", Message: "the request body is larger than 1 MB"})
-		return
+		return invalid
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, apiError{Type: "invalid_request_error", Message: "the request body could not be read"})
-		return
+		return invalid
 	}
 	req, err := parseChatRequest(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, apiError{Type: "invalid_request_error", Message: err.Error()})
-		return
+		return invalid
 	}
 
 	found := detected{}
@@ -110,7 +116,7 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 	if err := g.publish(context.WithoutCancel(r.Context()), e); err != nil {
 		log.Error("event not published, prompt not forwarded", "error", err)
 		writeError(w, http.StatusServiceUnavailable, apiError{Type: "service_unavailable", Message: "the request could not be recorded, so it was not sent"})
-		return
+		return notRecorded
 	}
 	log.Info("prompt recorded")
 	// Lets the caller find this prompt in the processor API.
@@ -119,16 +125,25 @@ func (g *gateway) chat(w http.ResponseWriter, r *http.Request) {
 	switch decision {
 	case block:
 		writeError(w, http.StatusForbidden, apiError{Type: "policy_violation", PolicyID: *policyID, Message: "the prompt was blocked because it contains sensitive data"})
-		return
+		return blocked
 	case redact:
 		for i, text := range texts {
 			*text = redacted[i]
 		}
 	}
-	if err := g.forward(r.Context(), w, req); err != nil {
+	status, err := g.forward(r.Context(), w, req)
+	if err != nil {
 		log.Error("upstream request failed", "error", err)
 		writeError(w, http.StatusBadGateway, apiError{Type: "upstream_error", Message: "the AI provider did not return a usable response"})
+		if r.Context().Err() != nil {
+			return abandoned
+		}
+		return providerFailed
 	}
+	if status >= 400 {
+		return refused
+	}
+	return answered
 }
 
 func (g *gateway) publish(ctx context.Context, e event) error {
@@ -138,27 +153,29 @@ func (g *gateway) publish(ctx context.Context, e event) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.cfg.publishTimeout)
 	defer cancel()
+	defer observe(g.metrics.record, time.Now())
 	return g.kafka.ProduceSync(ctx, &kgo.Record{Key: []byte(e.Actor.RawID), Value: value}).FirstErr()
 }
 
-// forward sends the request to the provider and copies its response. It writes
-// nothing to w if it returns an error.
-func (g *gateway) forward(ctx context.Context, w http.ResponseWriter, req *chatRequest) error {
+// forward sends the request to the provider, copies its response and returns its
+// status. It writes nothing to w if it returns an error.
+func (g *gateway) forward(ctx context.Context, w http.ResponseWriter, req *chatRequest) (int, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	out, err := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.upstreamURL+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	out.Header.Set("Content-Type", "application/json")
 	if g.cfg.upstreamKey != "" {
 		out.Header.Set("Authorization", "Bearer "+g.cfg.upstreamKey)
 	}
+	defer observe(g.metrics.provider, time.Now())
 	resp, err := g.upstream.Do(out)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
@@ -166,19 +183,19 @@ func (g *gateway) forward(ctx context.Context, w http.ResponseWriter, req *chatR
 	// server errors and a refused provider key are our problem, not theirs.
 	unauthorised := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
 	if unauthorised || resp.StatusCode >= 500 || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
-		return fmt.Errorf("provider returned status %d", resp.StatusCode)
+		return 0, fmt.Errorf("provider returned status %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(data) > maxResponseBody {
-		return errors.New("provider response is too large")
+		return 0, errors.New("provider response is too large")
 	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)
 	w.Write(data)
-	return nil
+	return resp.StatusCode, nil
 }
 
 type apiError struct {

@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,8 +26,9 @@ const topic = "activity.v1"
 
 // syncBuffer lets the test read logs while the service writes them.
 type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	metrics string // address of the service's metrics server
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
@@ -48,6 +52,26 @@ func (b *syncBuffer) waitFor(t *testing.T, text string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("log never contained %q:\n%s", text, b.String())
+}
+
+// waitForMetrics waits until the metrics page has all these lines.
+func (b *syncBuffer) waitForMetrics(t *testing.T, want ...string) {
+	t.Helper()
+	var page string
+	for range 200 {
+		resp, err := http.Get(b.metrics + "/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		page = "\n" + string(data)
+		if !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(page, "\n"+line+"\n") }) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("want %q in\n%s", want, page)
 }
 
 func newCluster(t *testing.T) *kfake.Cluster {
@@ -79,7 +103,12 @@ func startConnector(t *testing.T, cluster *kfake.Cluster, inbox string) (*syncBu
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, slog.New(slog.NewJSONHandler(logs, nil))) }()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs.metrics = "http://" + ln.Addr().String()
+	go func() { done <- run(ctx, cfg, ln, slog.New(slog.NewJSONHandler(logs, nil))) }()
 	stop := sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -209,6 +238,38 @@ func TestProcessesEachFilenameOnce(t *testing.T) {
 	if got := eventIDs(t, consume(t, cluster, 2)); !slices.Equal(got, []string{"s3:a", "s3:b"}) {
 		t.Errorf("event IDs %v", got)
 	}
+}
+
+func TestMetricsShowWhatWaitsAndWhatHappened(t *testing.T) {
+	cluster, inbox := newCluster(t), t.TempDir()
+	logs, _ := startConnector(t, cluster, inbox)
+	// Prometheus must know every number before it changes, or it misses the first increase.
+	logs.waitForMetrics(t, "connector_files_waiting 0", `connector_files_total{result="published"} 0`,
+		`connector_records_total{result="skipped"} 0`, "connector_poll_failures_total 0")
+
+	fault := cluster.Fault(kfake.Fault{Keys: []kmsg.Key{kmsg.Produce}, Err: kerr.InvalidRequiredAcks, Count: -1})
+	drop(t, inbox, "01.json", file(t, read("a"), read("b"), record{EventID: "x", EventName: "ListBuckets"}, record{EventName: "GetObject"}))
+	drop(t, inbox, "02.json", file(t, read("c")))
+	logs.waitFor(t, "poll failed, will retry")
+	logs.waitForMetrics(t, "connector_files_waiting 2", `connector_records_total{result="published"} 0`)
+
+	fault.Remove()
+	drop(t, inbox, "03.json", []byte("not json"))
+	// A batch that was repeated is counted once.
+	logs.waitForMetrics(t, "connector_files_waiting 0",
+		`connector_files_total{result="published"} 2`, `connector_files_total{result="malformed"} 1`,
+		`connector_records_total{result="published"} 3`, `connector_records_total{result="ignored"} 1`, `connector_records_total{result="skipped"} 1`)
+}
+
+func TestAnUnreadableInboxIsAFailure(t *testing.T) {
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	logs, _ := startConnector(t, newCluster(t), inbox)
+	logs.waitFor(t, "poll failed, will retry")
+	logs.waitForMetrics(t, "connector_files_waiting NaN")
+	if err := os.Mkdir(inbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logs.waitForMetrics(t, "connector_files_waiting 0")
 }
 
 func TestRetriesFileAfterKafkaFailure(t *testing.T) {

@@ -3,7 +3,7 @@ import json, subprocess, time, unittest, uuid
 
 import tracker as t
 
-SERVICES = ["postgres", "kafka", "processor", "ai-gateway", "fake-ai", "s3-connector"]
+SERVICES = ["postgres", "kafka", "processor", "ai-gateway", "fake-ai", "s3-connector", "frontend", "kafka-exporter", "prometheus", "grafana"]
 
 
 def docker(*args, stdin=None):

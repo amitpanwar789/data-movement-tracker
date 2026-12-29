@@ -31,9 +31,14 @@ jobs:
       - run: npm run types && git diff --exit-code src/api
       - run: npm run build
       - run: npm test
+  alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm --entrypoint promtool -v ./monitoring:/m:ro prom/prometheus:v3.17.0 test rules /m/alerts.test.yml
   e2e:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { suite: [test_e2e, test_failures] } }
+    strategy: { fail-fast: false, matrix: { suite: [test_e2e, test_failures, test_monitoring] } }
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up -d --build --wait --wait-timeout 300

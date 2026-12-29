@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -31,25 +32,30 @@ type RecordSource interface {
 // is read-only, so finished files are remembered in memory: after a restart
 // they are published again, which is harmless because event IDs are stable.
 type folderSource struct {
-	dir  string
-	done map[string]bool
-	log  *slog.Logger
+	dir     string
+	done    map[string]bool
+	metrics *metrics
+	log     *slog.Logger
 }
 
-func newFolderSource(dir string, log *slog.Logger) *folderSource {
-	return &folderSource{dir: dir, done: map[string]bool{}, log: log}
+func newFolderSource(dir string, m *metrics, log *slog.Logger) *folderSource {
+	return &folderSource{dir: dir, done: map[string]bool{}, metrics: m, log: log}
 }
 
 func (s *folderSource) Next(context.Context) (*batch, error) {
 	entries, err := os.ReadDir(s.dir) // sorted by filename
 	if err != nil {
+		s.metrics.filesWaiting.Set(math.NaN()) // not known, which is not the same as 0
 		return nil, fmt.Errorf("read inbox: %w", err)
 	}
+	var waiting []string
 	for _, entry := range entries {
-		name := entry.Name()
-		if s.done[name] || !entry.Type().IsRegular() || filepath.Ext(name) != ".json" {
-			continue
+		if name := entry.Name(); !s.done[name] && entry.Type().IsRegular() && filepath.Ext(name) == ".json" {
+			waiting = append(waiting, name)
 		}
+	}
+	s.metrics.filesWaiting.Set(float64(len(waiting)))
+	for _, name := range waiting {
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if errors.Is(err, fs.ErrPermission) {
 			s.log.Warn("no permission to read file, will retry", "file", name)
@@ -66,6 +72,7 @@ func (s *folderSource) Next(context.Context) (*batch, error) {
 		err = json.Unmarshal(data, &file, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 		if err != nil || file.Records == nil {
 			s.log.Warn("malformed file skipped", "file", name)
+			s.metrics.files.WithLabelValues("malformed").Inc()
 			s.done[name] = true
 			continue
 		}

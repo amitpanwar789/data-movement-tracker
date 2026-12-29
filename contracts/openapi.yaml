@@ -187,9 +187,10 @@ components:
         containment: { type: number, description: shared_values / child_values }
     Lineage:
       type: object
-      required: [artifact_id, nodes, edges]
+      required: [artifact_id, pending, nodes, edges]
       properties:
         artifact_id: { type: string, format: uuid }
+        pending: { type: boolean, description: "Links are added shortly after an event is stored. True while one may still be added, for an item shown here or for a read by the same person" }
         nodes:
           type: array
           description: Includes the artifact itself, oldest first

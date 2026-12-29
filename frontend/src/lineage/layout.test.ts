@@ -9,7 +9,7 @@ function graph(ids: string, links = ''): Lineage {
     const [parent_id, child_id] = link.split('>') as [string, string]
     return { parent_id, child_id, method: 'DIRECT_COPY' as const, confidence: 'CERTAIN' as const, evidence: {} }
   })
-  return { artifact_id: nodes[0]!.id, nodes, edges }
+  return { pending: false, artifact_id: nodes[0]!.id, nodes, edges }
 }
 
 /** { a: [column, row] } */

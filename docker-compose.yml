@@ -48,9 +48,16 @@ services:
       - sh
       - -ec
       - |
-        create="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 1"
-        $$create --topic activity.v1
-        $$create --topic activity.v1.dlq --config retention.ms=-1 --config max.message.bytes=2097152
+        topics="/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092"
+        $$topics --create --if-not-exists --partitions 4 --topic activity.v1
+        $$topics --create --if-not-exists --partitions 4 --topic activity.v1.dlq --config retention.ms=-1 --config max.message.bytes=2097152
+        # Topics made by an older version of this file have one partition. The order of events does not
+        # matter to the processor, so partitions can be added at any time.
+        for topic in activity.v1 activity.v1.dlq; do
+          if $$topics --describe --topic $$topic | grep -q "PartitionCount: 1\b"; then
+            $$topics --alter --partitions 4 --topic $$topic
+          fi
+        done
     depends_on: { kafka: { condition: service_healthy } }
 
   processor:

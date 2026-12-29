@@ -2,6 +2,7 @@ package com.datamovement.processor.ingest;
 
 import static com.datamovement.processor.TestData.pans;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.datamovement.processor.IntegrationTest;
@@ -27,6 +28,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.utils.Utils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,20 @@ import org.springframework.kafka.core.KafkaTemplate;
 class KafkaIT extends IntegrationTest {
 
     private static final String TOPIC = "activity.v1";
+    /** Offsets are easy to compare within one partition. Not the first, so a partition that nobody reads is noticed. */
+    private static final int PARTITION = 2;
+
+    /** The dead-letter topic chooses its partition by key, and this key gives the same one. */
+    private static final byte[] KEY = keyFor(PARTITION);
+
+    private static byte[] keyFor(int partition) {
+        for (int i = 0;; i++) {
+            byte[] key = ("key" + i).getBytes(StandardCharsets.UTF_8);
+            if (Utils.toPositive(Utils.murmur2(key)) % 4 == partition) {
+                return key;
+            }
+        }
+    }
 
     @Autowired
     private KafkaTemplate<byte[], byte[]> kafka;
@@ -52,7 +68,7 @@ class KafkaIT extends IntegrationTest {
     }
 
     private long send(String topic, byte[] value) {
-        return kafka.send(topic, "key".getBytes(StandardCharsets.UTF_8), value).join().getRecordMetadata().offset();
+        return kafka.send(topic, PARTITION, KEY, value).join().getRecordMetadata().offset();
     }
 
     /** The offset the processor would continue from after a restart. */
@@ -60,7 +76,7 @@ class KafkaIT extends IntegrationTest {
         try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
             Map<TopicPartition, OffsetAndMetadata> offsets =
                     admin.listConsumerGroupOffsets("processor").partitionsToOffsetAndMetadata().get();
-            OffsetAndMetadata offset = offsets.get(new TopicPartition(TOPIC, 0));
+            OffsetAndMetadata offset = offsets.get(new TopicPartition(TOPIC, PARTITION));
             return offset == null ? 0 : offset.offset();
         } catch (InterruptedException | ExecutionException e) {
             throw new IllegalStateException(e);
@@ -189,7 +205,7 @@ class KafkaIT extends IntegrationTest {
     }
 
     private long deadLetterCount() {
-        TopicPartition letters = new TopicPartition(TOPIC + ".dlq", 0);
+        TopicPartition letters = new TopicPartition(TOPIC + ".dlq", PARTITION);
         try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
             return admin.listOffsets(Map.of(letters, OffsetSpec.latest())).partitionResult(letters).get().offset();
         } catch (InterruptedException | ExecutionException e) {
@@ -210,7 +226,7 @@ class KafkaIT extends IntegrationTest {
         assertThat(deadLetterCount()).isEqualTo(before + 1);
         Map<String, Object> config = new HashMap<>(kafkaAdmin.getConfigurationProperties());
         try (var consumer = new KafkaConsumer<>(config, new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
-            TopicPartition letters = new TopicPartition(TOPIC + ".dlq", 0);
+            TopicPartition letters = new TopicPartition(TOPIC + ".dlq", PARTITION);
             consumer.assign(List.of(letters));
             consumer.seek(letters, before);
             assertThat(consumer.poll(Duration.ofSeconds(20)).iterator().next().value()).isEqualTo(binary);
@@ -233,7 +249,7 @@ class KafkaIT extends IntegrationTest {
         sendDeadLetter("still bad");
         sendDeadLetter(cleanPrompt("ai:two"));
         try (Admin admin = Admin.create(kafkaAdmin.getConfigurationProperties())) {
-            admin.deleteRecords(Map.of(new TopicPartition(TOPIC + ".dlq", 0), RecordsToDelete.beforeOffset(deleted + 1)))
+            admin.deleteRecords(Map.of(new TopicPartition(TOPIC + ".dlq", PARTITION), RecordsToDelete.beforeOffset(deleted + 1)))
                     .all().get();
         }
 
@@ -242,6 +258,28 @@ class KafkaIT extends IntegrationTest {
         assertThat(eventIds()).containsExactly("ai:idle", "ai:one", "ai:two");
         assertThat(ReplayDeadLetters.replay(brokers, TOPIC)).as("only the one that came back").isEqualTo(new ReplayDeadLetters.Result(1, 0));
         awaitIdle();
+    }
+
+    @Test
+    void readsAndReplaysEveryPartition() throws Exception {
+        String brokers = String.valueOf(kafkaAdmin.getConfigurationProperties().get("bootstrap.servers"))
+                .replaceAll("[\\[\\]]", "");
+        for (int partition = 0; partition < 4; partition++) {
+            kafka.send(TOPIC, partition, null, cleanPrompt("ai:main" + partition).getBytes(StandardCharsets.UTF_8)).join();
+            kafka.send(TOPIC + ".dlq", partition, null, cleanPrompt("ai:letter" + partition).getBytes(StandardCharsets.UTF_8)).join();
+        }
+        ReplayDeadLetters.replay(brokers, TOPIC);
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(eventIds()).contains(
+                "ai:main0", "ai:main1", "ai:main2", "ai:main3", "ai:letter0", "ai:letter1", "ai:letter2", "ai:letter3"));
+        ReplayDeadLetters.replay(brokers, TOPIC); // whatever other tests left behind
+        awaitIdle();
+    }
+
+    @Test
+    void replayFailsIfThereIsNoDeadLetterTopic() {
+        String brokers = String.valueOf(kafkaAdmin.getConfigurationProperties().get("bootstrap.servers"))
+                .replaceAll("[\\[\\]]", "");
+        assertThatThrownBy(() -> ReplayDeadLetters.replay(brokers, "wrong")).hasMessageContaining("wrong.dlq");
     }
 
     private long sendDeadLetter(String message) {

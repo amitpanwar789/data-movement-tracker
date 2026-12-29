@@ -102,7 +102,7 @@ function Movement({ artifact }: { artifact: Artifact }) {
   return (
     <Loaded query={useLineage(artifact.id)}>
       {(lineage) => lineage.edges.length > 0 ? <LineageView lineage={lineage} /> : (
-        <NoSource eventId={artifact.event_id}>
+        <NoSource eventId={artifact.event_id} pending={lineage.pending}>
           No links found so far. This may be the original, or a download or copy may not have been reported yet. A link then appears here by itself.
         </NoSource>
       )}

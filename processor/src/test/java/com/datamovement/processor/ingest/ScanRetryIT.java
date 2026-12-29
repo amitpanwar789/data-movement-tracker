@@ -6,18 +6,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.datamovement.processor.IntegrationTest;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.transaction.support.TransactionTemplate;
 
 class ScanRetryIT extends IntegrationTest {
 
     @Autowired
     private ScanRetrier retrier;
-    @Autowired
-    private TransactionTemplate transaction;
 
     /** An upload whose content cannot be fetched yet. */
     private String uploadWithoutContent(String id, String path) {
@@ -70,24 +65,5 @@ class ScanRetryIT extends IntegrationTest {
         retrier.retryDueScans();
         assertThat(scanOf("s3:up")).containsEntry("scan_retries", 100001).containsEntry("waiting", true);
         assertThat(jdbc.sql("SELECT next_scan_at <= now() + interval '1 hour' FROM artifacts").query(Boolean.class).single()).isTrue();
-    }
-
-    /** The read is stored but not committed when the prompt arrives on another thread. */
-    @Test
-    void eventsStoredAtTheSameMomentAreStillLinked() throws Exception {
-        process(upload("s3:up", "xena", 0, "prod-data/race.csv", "v1", pans(0, 50)));
-        CompletableFuture<Void> other = transaction.execute(status -> {
-            process(read("s3:read", YASH_AWS, 5, "prod-data/race.csv", null));
-            CompletableFuture<Void> started = CompletableFuture.runAsync(
-                    () -> process(prompt("ai:p", 10, "BLOCK", "pan-in-prompt", pans(0, 40))));
-            try {
-                Thread.sleep(1500);
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
-            return started;
-        });
-        other.get(30, TimeUnit.SECONDS);
-        assertThat(links()).isEqualTo(Map.of("ai:p", "s3:up PII_OVERLAP PROBABLE"));
     }
 }

@@ -1,5 +1,6 @@
 package com.datamovement.processor.ingest;
 
+import com.datamovement.processor.Failures;
 import com.datamovement.processor.TrackerProperties;
 import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.consumer.ConsumerRecord;

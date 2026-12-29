@@ -19,6 +19,6 @@ public final class TestData {
     }
 
     public static TrackerProperties properties(Path objectsDir, Path configDir) {
-        return new TrackerProperties("activity.v1", objectsDir.toString(), configDir.toString(), KEY, 5, new Lineage(24, 10, 0.5));
+        return new TrackerProperties("activity.v1", objectsDir.toString(), configDir.toString(), KEY, 5, 0, new Lineage(24, 10, 0.5));
     }
 }

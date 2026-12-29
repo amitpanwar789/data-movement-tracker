@@ -27,11 +27,13 @@ public class EventRepository {
     }
 
     /**
-     * Lets one transaction at a time change the data. Without it, a file and the read of that file,
-     * stored at the same moment, would not see each other and the link between them would never be made.
+     * Lets one transaction at a time change this file. An upload and a delete stored at the same moment
+     * would otherwise not see each other, and the file would never be marked as deleted.
      */
-    void lockWrites() {
-        jdbc.sql("SELECT pg_advisory_xact_lock(1)").query(row -> {});
+    void lockFile(ObjectRef file) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:file, 0))")
+                .param("file", file.bucket() + "/" + file.key())
+                .query(row -> {});
     }
 
     /** Returns false if the event was already stored. */
@@ -162,7 +164,7 @@ public class EventRepository {
     /**
      * Recalculates deleted_at for every version of a file from the stored delete events, so the result
      * is the same whether the upload or the delete arrives first. A delete without a version applies
-     * to the newest version at that time.
+     * to the newest version at that time. The caller must hold {@link #lockFile}.
      */
     void updateDeletedAt(ObjectRef file) {
         jdbc.sql("""
@@ -184,6 +186,11 @@ public class EventRepository {
                               LIMIT 1)
                           END)
                 WHERE a.bucket = :bucket AND a.object_key = :key
+                  -- Most files have no delete, and then no row is locked or changed.
+                  AND EXISTS (SELECT 1 FROM events d
+                              WHERE d.action = 'OBJECT_DELETED'
+                                AND d.payload -> 'resource' ->> 'bucket' = :bucket
+                                AND d.payload -> 'resource' ->> 'key' = :key)
                 """)
                 .param("bucket", file.bucket())
                 .param("key", file.key())

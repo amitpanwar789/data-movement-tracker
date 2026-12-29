@@ -16,8 +16,13 @@ function useList<T>(path: string) {
 }
 
 /** Without an id nothing is requested. */
-function useOne<T>(path: string | undefined) {
-  return useQuery({ queryKey: [path], queryFn: () => request<T>(path!), enabled: path !== undefined, refetchInterval: POLL_MS })
+function useOne<T>(path: string | undefined, interval: (data?: T) => number = () => POLL_MS) {
+  return useQuery({
+    queryKey: [path],
+    queryFn: () => request<T>(path!),
+    enabled: path !== undefined,
+    refetchInterval: (query) => interval(query.state.data as T | undefined),
+  })
 }
 
 const byId = (path: string, id: string | undefined, suffix = '') =>
@@ -31,7 +36,8 @@ export const usePolicies = () => useList<Policy>('/api/policies')
 
 export const useAlert = (id?: string) => useOne<AlertDetail>(byId('/api/alerts', id))
 export const useArtifact = (id?: string) => useOne<Artifact>(byId('/api/artifacts', id))
-export const useLineage = (id?: string) => useOne<Lineage>(byId('/api/artifacts', id, '/lineage'))
+/** Asks more often while the processor is still adding links. */
+export const useLineage = (id?: string) => useOne<Lineage>(byId('/api/artifacts', id, '/lineage'), (lineage) => (lineage?.pending ? 500 : POLL_MS))
 export const useEvent = (id?: string) => useOne<TrackedEvent>(byId('/api/events', id))
 
 /** Returns null while the processor has not stored the event yet. */

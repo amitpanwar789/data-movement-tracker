@@ -137,8 +137,12 @@ def artifact(bucket, key):
     return wait_for(f"artifact {bucket}/{key}", lambda: get("/api/artifacts", bucket=bucket, key=key))[0]
 
 
-def lineage(artifact_id):
-    return get(f"/api/artifacts/{artifact_id}/lineage")
+def lineage(artifact_id, edges=None):
+    """Links are added shortly after an event is stored. Waits until nothing is pending, and for this many links."""
+    def finished():
+        graph = get(f"/api/artifacts/{artifact_id}/lineage")
+        return graph if not graph["pending"] and edges in (None, len(graph["edges"])) else None
+    return wait_for(f"links of {artifact_id}", finished)
 
 
 def alerts_for(artifact_id):

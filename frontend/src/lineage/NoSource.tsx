@@ -3,10 +3,11 @@ import { useEvent } from '../api/processor'
 
 /**
  * Explains why an item has no known source. A copy names its source, so that name is shown even if the
- * source itself is not stored. For anything else, the children give the possible reasons.
+ * source itself is not stored. While pending, the processor has not finished looking. For anything else, the children give the possible reasons.
  */
-export function NoSource({ eventId, children }: { eventId: string; children: ReactNode }) {
+export function NoSource({ eventId, pending, children }: { eventId: string; pending: boolean; children: ReactNode }) {
   const event = useEvent(eventId).data
+  if (pending) return <p className="notice" role="status">Looking for the source…</p>
   if (!event) return null
   const source = event.payload.copy_source
   if (source) {

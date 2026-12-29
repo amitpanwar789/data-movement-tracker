@@ -1,5 +1,6 @@
 package com.datamovement.processor.ingest;
 
+import com.datamovement.processor.Failures;
 import com.datamovement.processor.ingest.EventRepository.FailedScan;
 import com.datamovement.processor.scan.FileScanner;
 import com.datamovement.processor.scan.ScanResult;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @EnableScheduling
-class ScanRetrier {
+public class ScanRetrier {
 
     private static final Logger log = LoggerFactory.getLogger(ScanRetrier.class);
 
@@ -32,7 +33,7 @@ class ScanRetrier {
     }
 
     @Scheduled(fixedDelay = 1000)
-    void retryDueScans() {
+    public void retryDueScans() {
         try {
             // Claiming a file also sets its next attempt, so a crash here only delays it.
             for (Optional<FailedScan> due = repository.claimFailedScan(); due.isPresent();

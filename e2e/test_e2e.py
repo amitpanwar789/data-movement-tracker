@@ -48,7 +48,7 @@ class EndToEnd(unittest.TestCase):
         t.deliver(*recs)
         t.wait_records(*recs)
         public = t.artifact("public-site", k("data.csv"))
-        graph = t.lineage(public["id"])
+        graph = t.lineage(public["id"], edges=2)
         self.assertEqual([n["label"] for n in graph["nodes"]],
                          [f"prod-data/{k('customers.csv')}", f"team-data/{k('temp file.csv')}", f"public-site/{k('data.csv')}"])
         self.assertEqual([(e["method"], e["confidence"]) for e in graph["edges"]], [("DIRECT_COPY", "CERTAIN")] * 2)
@@ -64,7 +64,7 @@ class EndToEnd(unittest.TestCase):
                 t.upload("yash", "team-data", self.key("renamed.csv"), t.csv(values), t.minutes_ago(10))]
         t.deliver(*recs)
         t.wait_records(*recs)
-        [edge] = t.lineage(t.artifact("team-data", self.key("renamed.csv"))["id"])["edges"]
+        [edge] = t.lineage(t.artifact("team-data", self.key("renamed.csv"))["id"], edges=1)["edges"]
         self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "SAME_CONTENT", "HIGH"))
 
     def test_3_modified_reupload(self):
@@ -74,7 +74,7 @@ class EndToEnd(unittest.TestCase):
                 t.upload("yash", "team-data", self.key("report.csv"), t.csv(values[:290] + new_pans(10)), t.minutes_ago(10))]
         t.deliver(*recs)
         t.wait_records(*recs)
-        [edge] = t.lineage(t.artifact("team-data", self.key("report.csv"))["id"])["edges"]
+        [edge] = t.lineage(t.artifact("team-data", self.key("report.csv"))["id"], edges=1)["edges"]
         self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "PII_OVERLAP", "PROBABLE"))
         self.assertEqual((edge["evidence"]["shared_values"], edge["evidence"]["child_values"]), (290, 300))
         self.assertAlmostEqual(edge["evidence"]["containment"], 290 / 300, places=2)
@@ -94,9 +94,10 @@ class EndToEnd(unittest.TestCase):
         _, alert = self.prompt_artifact(marker)
         self.assertEqual((alert["severity"], alert["action_taken"], alert["person_id"]), ("HIGH", "BLOCK", "yash"))
         if not read_first:
-            self.assertEqual(t.get(f"/api/alerts/{alert['id']}")["lineage"]["edges"], [])
+            self.assertEqual(t.lineage(alert["artifact_id"])["edges"], [])
             t.deliver(read)
             t.wait_records(read)
+        t.lineage(alert["artifact_id"], edges=1)
         graph = t.get(f"/api/alerts/{alert['id']}")["lineage"]
         [edge] = graph["edges"]
         self.assertEqual((edge["parent_id"], edge["method"], edge["evidence"]["shared_values"]), (source["id"], "PII_OVERLAP", 40))
@@ -123,7 +124,7 @@ class EndToEnd(unittest.TestCase):
         last = t.read("xena", "public-site", self.key("dup.csv"), t.minutes_ago(4))
         t.deliver(r)
         t.deliver(r)
-        t.deliver(last)  # one partition, so once this is stored the duplicates have been handled
+        t.deliver(last)  # the same file, so the same partition: once this is stored the duplicates have been handled
         t.wait_records(last)
         self.assertEqual(len(t.get("/api/artifacts", bucket="public-site", key=self.key("dup.csv"))), 1)
         self.assertEqual(len(t.alerts_for(t.artifact("public-site", self.key("dup.csv"))["id"])), 1)

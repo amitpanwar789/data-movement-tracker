@@ -106,15 +106,21 @@ class LineageRepository {
     }
 
     /**
-     * Artifacts whose parent may change because this file version now exists: copies of the file, and
-     * anything created by a person within the window after they read the file. Empty for a prompt.
+     * The artifacts whose parent may change because this artifact now exists: the artifact itself,
+     * copies of the file, and anything created by a person within the window after they read the file.
+     * Only copies and reads that mean exactly this version count. A read without a version means the
+     * newest one at that time, so it is skipped if an even newer version already existed.
      */
-    List<UUID> findPossibleChildren(UUID artifactId) {
+    List<UUID> findAffectedByArtifact(String eventId) {
         return jdbc.sql("""
+                SELECT id FROM artifacts WHERE event_id = :eventId
+                UNION
                 SELECT c.id
                 FROM artifacts new
                 JOIN artifacts c ON c.copy_source_bucket = new.bucket AND c.copy_source_key = new.object_key
-                WHERE new.id = :artifactId
+                WHERE new.event_id = :eventId
+                  AND (c.copy_source_version = new.version_id
+                       OR (c.copy_source_version IS NULL AND new.created_at <= c.created_at))
                 UNION
                 SELECT c.id
                 FROM artifacts new
@@ -122,27 +128,62 @@ class LineageRepository {
                 JOIN artifacts c ON c.person_id = r.person_id
                                 AND c.created_at BETWEEN r.read_at
                                                      AND r.read_at + make_interval(hours => :windowHours)
-                WHERE new.id = :artifactId
+                WHERE new.event_id = :eventId
+                  AND c.copy_source_bucket IS NULL
+                  AND (r.version_id = new.version_id
+                       OR (r.version_id IS NULL
+                           AND new.created_at <= r.read_at
+                           AND NOT EXISTS (SELECT 1
+                                           FROM artifacts newer
+                                           WHERE newer.bucket = new.bucket AND newer.object_key = new.object_key
+                                             AND newer.id <> c.id
+                                             AND (newer.created_at, newer.event_id) > (new.created_at, new.event_id)
+                                             AND newer.created_at <= r.read_at)))
                 """)
-                .param("artifactId", artifactId)
+                .param("eventId", eventId)
                 .param("windowHours", windowHours)
                 .query(UUID.class)
                 .list();
     }
 
-    List<UUID> findArtifactsCreatedAfterRead(String readEventId) {
+    /**
+     * The artifacts this person created within the window after the read, but only those that have
+     * something in common with the file version that was read. The read cannot matter to the others, and
+     * a busy account may have thousands of them.
+     */
+    List<UUID> findAffectedByRead(String readEventId) {
         return jdbc.sql("""
                 SELECT c.id
                 FROM object_reads r
                 JOIN artifacts c ON c.person_id = r.person_id
                                 AND c.created_at BETWEEN r.read_at
                                                      AND r.read_at + make_interval(hours => :windowHours)
+                JOIN LATERAL (
+                    SELECT v.id, v.sha256
+                    FROM artifacts v
+                    WHERE v.bucket = r.bucket AND v.object_key = r.object_key
+                      AND v.id <> c.id
+                      AND (v.version_id = r.version_id
+                           OR (r.version_id IS NULL AND v.created_at <= r.read_at))
+                    ORDER BY v.created_at DESC, v.event_id DESC
+                    LIMIT 1) parent ON true
                 WHERE r.event_id = :readEventId
+                  AND c.copy_source_bucket IS NULL
+                  AND (c.sha256 = parent.sha256
+                       OR EXISTS (SELECT 1
+                                  FROM fingerprints cf
+                                  JOIN fingerprints pf USING (data_type, fingerprint)
+                                  WHERE cf.artifact_id = c.id AND pf.artifact_id = parent.id))
                 """)
                 .param("readEventId", readEventId)
                 .param("windowHours", windowHours)
                 .query(UUID.class)
                 .list();
+    }
+
+    /** Makes other workers wait before they calculate the link of this artifact. */
+    void lock(UUID artifactId) {
+        jdbc.sql("SELECT id FROM artifacts WHERE id = :id FOR NO KEY UPDATE").param("id", artifactId).query(UUID.class).single();
     }
 
     void replaceLink(UUID childId, Optional<ParentLink> newLink) {
@@ -203,6 +244,26 @@ class LineageRepository {
                 .param("ids", ids)
                 .query(Edge.class)
                 .list();
-        return new LineageGraph(artifactId, nodes, edges);
+        return new LineageGraph(artifactId, isPending(artifactId, ids), nodes, edges);
+    }
+
+    /** Whether a note is waiting for one of the shown items, or for a read by this person that nobody has looked at yet. */
+    private boolean isPending(UUID artifactId, List<UUID> shown) {
+        return !shown.isEmpty() && jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM link_todo WHERE item_id IN (:shown))
+                    OR EXISTS (SELECT 1
+                               FROM link_todo t
+                               JOIN artifacts a USING (event_id)
+                               WHERE t.item_id IS NULL AND a.id IN (:shown))
+                    OR EXISTS (SELECT 1
+                               FROM link_todo t
+                               JOIN object_reads r USING (event_id)
+                               JOIN artifacts a ON a.person_id = r.person_id
+                               WHERE t.item_id IS NULL AND a.id = :artifactId)
+                """)
+                .param("shown", shown)
+                .param("artifactId", artifactId)
+                .query(Boolean.class)
+                .single();
     }
 }

@@ -12,7 +12,7 @@ vi.mock('../lineage/LineageView', () => ({
 
 const AFTER_A_POLL = { timeout: 4000 } // the screen asks again every 2 seconds
 const older: Artifact = { ...customers, id: '00000000-0000-4000-8000-000000000009', created_at: '2027-01-03T09:00:00Z', version_id: 'v0', person_id: 'rahul', findings: [] }
-const noLinks: Lineage = { artifact_id: customers.id, nodes: [], edges: [] }
+const noLinks: Lineage = { artifact_id: customers.id, pending: false, nodes: [], edges: [] }
 
 beforeEach(() => void onGet('/api/events/:id', uploadEvent))
 

@@ -566,6 +566,8 @@ export interface components {
         Lineage: {
             /** Format: uuid */
             artifact_id: string;
+            /** @description Links are added shortly after an event is stored. True while one may still be added, for an item shown here or for a read by the same person */
+            pending: boolean;
             /** @description Includes the artifact itself, oldest first */
             nodes: {
                 id: string;

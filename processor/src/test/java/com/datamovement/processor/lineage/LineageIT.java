@@ -213,6 +213,20 @@ class LineageIT extends IntegrationTest {
         assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:up PII_OVERLAP PROBABLE"));
     }
 
+    /** Somebody's own new version must not be taken for the one that they read, whichever event is last. */
+    @ParameterizedTest
+    @CsvSource({"0,1,2", "0,2,1", "1,0,2", "1,2,0", "2,0,1", "2,1,0"})
+    void readAndOverwriteInTheSameSecondInAnyOrder(int first, int second, int third) {
+        List<String> events = List.of(
+                upload("s3:v1", "xena", 0, "prod-data/a.csv", "v1", pans(0, 20)),
+                read("s3:read", YASH_AWS, 5, "prod-data/a.csv", null),
+                upload("s3:v2", YASH_AWS, 5, "prod-data/a.csv", "v2", pans(0, 20)));
+        for (int next : List.of(first, second, third)) {
+            process(events.get(next));
+        }
+        assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:v1 SAME_CONTENT HIGH"));
+    }
+
     @Test
     void copyingAFileOntoItselfLinksToThePreviousVersion() {
         process(uploadCustomers(), copy("s3:copy", 5, FILE, null, FILE, "v2"));

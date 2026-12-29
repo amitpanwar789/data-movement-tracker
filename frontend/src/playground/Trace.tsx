@@ -194,6 +194,8 @@ function Outcome({ id, eventId, decision, expected, logMissing, freshFrom }: Out
         // The scan decides about sensitive values, so without it "none" is not an answer yet.
         const failed = artifact.scan_status === 'FAILED'
         const unknown = 'Not known until the scan works'
+        // Links are added just after the event is stored, so "none" is not an answer yet either.
+        const linking = !edge && lineage.pending ? 'Looking for the source…' : undefined
         return (
           <dl className="play-facts">
             <dt>{artifact.kind === 'PROMPT' ? 'The prompt contains' : 'Scan found'}</dt>
@@ -206,14 +208,14 @@ function Outcome({ id, eventId, decision, expected, logMissing, freshFrom }: Out
                   <br />
                   {METHOD_TEXT[edge.method]}{shared_values !== undefined && ` (${shared_values} of ${child_values})`}, confidence {CONFIDENCE_TEXT[edge.confidence].toLowerCase()}
                 </>
-              ) : failed ? unknown : 'No known source'}
+              ) : failed ? unknown : linking ?? 'No known source'}
             </dd>
             {expected && (
               <>
                 <dt>Prediction</dt>
                 <dd>
                   {expected.decision && decision && <div>{decisionVerdict(expected.decision, decision)}</div>}
-                  <div>{failed ? unknown : linkVerdict(expected.link.link, edge?.method ?? null, logMissing)}</div>
+                  <div>{failed ? unknown : linking ?? linkVerdict(expected.link.link, edge?.method ?? null, logMissing)}</div>
                 </dd>
               </>
             )}

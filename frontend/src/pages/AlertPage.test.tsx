@@ -45,7 +45,7 @@ test('shows the id of a policy that was removed', async () => {
 })
 
 test('a link appears by itself when the download is reported late', async () => {
-  const early: AlertDetail = { ...promptAlertDetail, lineage: { artifact_id: prompt.id, nodes: [promptAlertDetail.lineage.nodes[1]!], edges: [] } }
+  const early: AlertDetail = { ...promptAlertDetail, lineage: { artifact_id: prompt.id, pending: false, nodes: [promptAlertDetail.lineage.nodes[1]!], edges: [] } }
   let answer = early
   onGet('/api/alerts/:id', () => answer)
   openApp(promptAddress)
@@ -54,6 +54,13 @@ test('a link appears by itself when the download is reported late', async () => 
   answer = promptAlertDetail
   expect(await screen.findByRole('button', { name: /^Matching values, Probable/, pressed: true }, AFTER_A_POLL)).toBeVisible()
   expect(screen.queryByText(/No source is known yet/)).not.toBeInTheDocument()
+})
+
+test('does not say that there is no source while the processor is still looking', async () => {
+  onGet('/api/alerts/:id', { ...promptAlertDetail, lineage: { ...promptAlertDetail.lineage, pending: true, nodes: [promptAlertDetail.lineage.nodes[1]!], edges: [] } })
+  openApp(promptAddress)
+  expect(await screen.findByText(/Looking for the source/)).toBeVisible()
+  expect(screen.queryByText(/No source is known/)).not.toBeInTheDocument()
 })
 
 test('a copy names its source even if that file is not stored', async () => {

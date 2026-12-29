@@ -14,7 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Applies one event to the database. */
+/** Saves one event. Its links are added shortly afterwards, by the linking workers. */
 @Service
 public class EventProcessor {
 
@@ -35,10 +35,9 @@ public class EventProcessor {
         this.alerts = alerts;
     }
 
-    /** All changes for one event commit together or not at all. */
+    /** All changes for one event, and the note for the linking workers, commit together or not at all. */
     @Transactional
     public void process(ActivityEvent event, String payload) {
-        repository.lockWrites();
         String personId = identities.personFor(event.actor().rawId());
         if (!repository.insertEvent(event, personId, payload)) {
             log.info("Ignored duplicate event {}", event.eventId());
@@ -50,7 +49,10 @@ public class EventProcessor {
                 repository.insertRead(event, personId);
                 lineage.onObjectRead(event.eventId());
             }
-            case OBJECT_DELETED -> repository.updateDeletedAt(event.resource());
+            case OBJECT_DELETED -> {
+                repository.lockFile(event.resource());
+                repository.updateDeletedAt(event.resource());
+            }
             case PROMPT_SUBMITTED -> storePrompt(event, personId);
         }
         log.info("Processed event {} ({})", event.eventId(), event.action());
@@ -59,11 +61,10 @@ public class EventProcessor {
     /** Adds the result of a late scan, then does what a successful scan would have done at first. */
     @Transactional
     void completeScan(FailedScan file, ScanResult scan) {
-        repository.lockWrites();
         if (!repository.updateScan(file.id(), scan)) {
             return; // another instance was faster
         }
-        lineage.onArtifactCreated(file.id());
+        lineage.onArtifactCreated(file.eventId());
         alerts.onS3Artifact(file.eventId(), file.id(), file.bucket(), scan.findings());
         log.info("Scanned the file of event {} on retry ({})", file.eventId(), scan.status());
     }
@@ -71,13 +72,14 @@ public class EventProcessor {
     private void storeFile(ActivityEvent event, String personId) {
         ObjectRef file = event.resource();
         ScanResult scan = scanner.scan(event.eventId(), file.bucket(), file.key(), file.versionId());
+        repository.lockFile(file); // after the scan, which can be slow
         Optional<UUID> artifactId = repository.insertArtifact(event, personId, scan);
         if (artifactId.isEmpty()) {
             log.warn("Event {} describes a file version that is already stored", event.eventId());
             return;
         }
         repository.updateDeletedAt(file);
-        lineage.onArtifactCreated(artifactId.get());
+        lineage.onArtifactCreated(event.eventId());
         alerts.onS3Artifact(event.eventId(), artifactId.get(), file.bucket(), scan.findings());
     }
 
@@ -86,7 +88,7 @@ public class EventProcessor {
         ScanResult scan = new ScanResult(ScanStatus.SCANNED, null, prompt.findings());
         // The event is new and a prompt has no file version, so this insert cannot conflict.
         UUID artifactId = repository.insertArtifact(event, personId, scan).orElseThrow();
-        lineage.onArtifactCreated(artifactId);
+        lineage.onArtifactCreated(event.eventId());
         alerts.onPrompt(event.eventId(), artifactId, prompt.decision(), prompt.policyId());
     }
 }

@@ -36,14 +36,9 @@ public final class ReplayDeadLetters {
         }
     }
 
-    /**
-     * Stops at the end of the topic as it was at the start. A message that is still bad comes back to the
-     * dead-letter topic, and reading that copy too would never end.
-     */
+    /** Replays every partition of the dead-letter topic, one after the other. */
     public static Result replay(String brokers, String topic) throws InterruptedException, ExecutionException {
-        TopicPartition letters = new TopicPartition(topic + ".dlq", 0);
-        int replayed = 0;
-        int tooLarge = 0;
+        Result total = new Result(0, 0);
         try (var consumer = new KafkaConsumer<>(Map.<String, Object>of(
                         "bootstrap.servers", brokers,
                         "group.id", "dlq-replay",
@@ -57,30 +52,49 @@ public final class ReplayDeadLetters {
                         "buffer.memory", 67108864L,
                         "max.request.size", 67108864),
                 new ByteArraySerializer(), new ByteArraySerializer())) {
-            consumer.assign(List.of(letters));
-            long end = consumer.endOffsets(List.of(letters)).get(letters);
-            long lastProgress = System.nanoTime();
-            while (consumer.position(letters) < end) {
-                for (ConsumerRecord<byte[], byte[]> letter : consumer.poll(Duration.ofSeconds(1))) {
-                    if (letter.offset() >= end) {
-                        break;
-                    }
-                    try {
-                        producer.send(new ProducerRecord<>(topic, letter.key(), letter.value())).get();
-                        replayed++;
-                    } catch (ExecutionException e) {
-                        if (!(e.getCause() instanceof RecordTooLargeException)) {
-                            throw e;
-                        }
-                        tooLarge++;
-                    }
-                    // Saved only after Kafka has the message: stopping here repeats one, and never skips one.
-                    consumer.commitSync(Map.of(letters, new OffsetAndMetadata(letter.offset() + 1)));
-                    lastProgress = System.nanoTime();
+            List<TopicPartition> partitions = consumer.partitionsFor(topic + ".dlq").stream()
+                    .map(info -> new TopicPartition(info.topic(), info.partition()))
+                    .toList();
+            if (partitions.isEmpty()) {
+                throw new IllegalStateException("There is no topic " + topic + ".dlq");
+            }
+            // All ends are read before the first message is sent. A message that is still bad comes back
+            // to the dead-letter topic, and reading that copy too would never end.
+            Map<TopicPartition, Long> ends = consumer.endOffsets(partitions);
+            for (TopicPartition letters : partitions) {
+                Result result = replay(consumer, producer, topic, letters, ends.get(letters));
+                total = new Result(total.replayed() + result.replayed(), total.tooLarge() + result.tooLarge());
+            }
+        }
+        return total;
+    }
+
+    private static Result replay(KafkaConsumer<byte[], byte[]> consumer, KafkaProducer<byte[], byte[]> producer,
+            String topic, TopicPartition letters, long end) throws InterruptedException, ExecutionException {
+        int replayed = 0;
+        int tooLarge = 0;
+        consumer.assign(List.of(letters));
+        long lastProgress = System.nanoTime();
+        while (consumer.position(letters) < end) {
+            for (ConsumerRecord<byte[], byte[]> letter : consumer.poll(Duration.ofSeconds(1))) {
+                if (letter.offset() >= end) {
+                    break;
                 }
-                if (System.nanoTime() - lastProgress > STALLED.toNanos()) {
-                    throw new IllegalStateException("Kafka stopped sending dead letters; run this again");
+                try {
+                    producer.send(new ProducerRecord<>(topic, letter.key(), letter.value())).get();
+                    replayed++;
+                } catch (ExecutionException e) {
+                    if (!(e.getCause() instanceof RecordTooLargeException)) {
+                        throw e;
+                    }
+                    tooLarge++;
                 }
+                // Saved only after Kafka has the message: stopping here repeats one, and never skips one.
+                consumer.commitSync(Map.of(letters, new OffsetAndMetadata(letter.offset() + 1)));
+                lastProgress = System.nanoTime();
+            }
+            if (System.nanoTime() - lastProgress > STALLED.toNanos()) {
+                throw new IllegalStateException("Kafka stopped sending dead letters; run this again");
             }
         }
         return new Result(replayed, tooLarge);

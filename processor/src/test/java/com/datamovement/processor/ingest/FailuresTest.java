@@ -2,6 +2,7 @@ package com.datamovement.processor.ingest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.datamovement.processor.Failures;
 import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;

@@ -1,58 +1,41 @@
 package com.datamovement.processor.lineage;
 
-import com.datamovement.processor.lineage.ParentLink.Method;
-import java.util.Map;
-import java.util.Optional;
+import com.datamovement.processor.lineage.LinkTodo.NoteType;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Events can arrive in any order. So instead of building links step by step, every arrival looks up
- * the artifacts it could affect and calculates their parent again from everything stored so far.
- */
 @Service
 class DefaultLineageService implements LineageService {
 
     private final LineageRepository repository;
-    private final ParentSelector selector;
+    private final LinkTodo todo;
 
-    DefaultLineageService(LineageRepository repository, ParentSelector selector) {
+    DefaultLineageService(LineageRepository repository, LinkTodo todo) {
         this.repository = repository;
-        this.selector = selector;
+        this.todo = todo;
+    }
+
+    // MANDATORY: a note saved outside the event's transaction could be lost, or be seen too early.
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onArtifactCreated(String eventId) {
+        todo.add(NoteType.ARTIFACT_CREATED, eventId);
     }
 
     @Override
-    public void onArtifactCreated(UUID artifactId) {
-        recalculate(artifactId);
-        // If this file arrived late, its copies and its readers' later artifacts are already stored.
-        repository.findPossibleChildren(artifactId).forEach(this::recalculate);
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onObjectRead(String eventId) {
+        todo.add(NoteType.FILE_READ, eventId);
     }
 
+    // One snapshot for all queries. Otherwise a link saved between them could be missing from an answer
+    // that already says that nothing is pending.
     @Override
-    public void onObjectRead(String readEventId) {
-        repository.findArtifactsCreatedAfterRead(readEventId).forEach(this::recalculate);
-    }
-
-    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public LineageGraph getLineage(UUID artifactId) {
         return repository.findGraph(artifactId);
-    }
-
-    /** Replaces the child's link. If no parent is found now, any older link is removed. */
-    private void recalculate(UUID childId) {
-        Child child = repository.getChild(childId);
-        // A copy names its source, so we never guess for copies, even if the source is not stored yet.
-        Optional<ParentLink> link = child.isCopy() ? findCopySource(child) : inferParent(child);
-        repository.replaceLink(childId, link);
-    }
-
-    private Optional<ParentLink> findCopySource(Child child) {
-        String source = child.copySourceBucket() + "/" + child.copySourceKey();
-        return repository.findCopySource(child.id())
-                .map(parentId -> new ParentLink(parentId, Method.DIRECT_COPY, Map.of("copy_source", source)));
-    }
-
-    private Optional<ParentLink> inferParent(Child child) {
-        return selector.select(repository.findCandidates(child.id()), child.fingerprintCount());
     }
 }

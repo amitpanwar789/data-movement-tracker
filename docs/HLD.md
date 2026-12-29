@@ -64,16 +64,16 @@ The processor is one deployable service with separate packages: `ingest`, `scan`
 2. The processor stores the event. If the event ID already exists, it stops.
 3. For an upload or copy, it creates an artifact, fetches that exact file version and scans it.
 4. It stores finding counts and fingerprints, never raw values.
-5. It updates lineage, then evaluates S3 policies.
+5. It evaluates S3 policies and leaves a note. A linking worker then updates lineage (section 7.4).
 
-For a download, it stores a read record and updates lineage. For a delete, it marks the current artifact as deleted but keeps its history and fingerprints.
+For a download, it stores a read record and leaves a note. For a delete, it marks the current artifact as deleted but keeps its history and fingerprints.
 
 ### 3.2 AI prompt
 1. The user calls the gateway with their own gateway key.
 2. The gateway scans all message text and evaluates policy **locally**.
 3. It publishes an event holding the decision, redacted text and fingerprints.
 4. It then forwards the request, forwards a redacted version, or returns 403.
-5. The processor stores the prompt as an artifact, updates lineage, and raises an alert if the decision was not `ALLOW`. It does not re-evaluate the policy.
+5. The processor stores the prompt as an artifact, raises an alert if the decision was not `ALLOW`, and leaves a note for the linking workers. It does not re-evaluate the policy.
 
 **Timing:** a prompt event arrives in under a second, but CloudTrail records usually arrive minutes later. The download can therefore reach us **after** the prompt it explains. Lineage must be recalculated when the late event arrives (section 7.4).
 
@@ -82,7 +82,7 @@ For a download, it stores a read record and updates lineage. For a delete, it ma
 These are fixed before component work starts. Agents must not change them without the owner's approval. In the repo they live in `contracts/`.
 
 ### 4.1 Kafka
-- Topic: `activity.v1`, one partition for the POC. Dead letters: `activity.v1.dlq`
+- Topic: `activity.v1`. Dead letters: `activity.v1.dlq`. Four partitions each, read by four threads. The order of events does not matter (section 7.4), so partitions can be added at any time
 - Key: `resource.bucket + "/" + resource.key` for S3, `actor.raw_id` for prompts
 - Value: JSON, UTF-8, as below. Consumers ignore unknown fields.
 
@@ -309,6 +309,25 @@ CREATE TABLE alerts (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (policy_id, event_id)
 );
+
+-- Finds the deletes of one file. Without it, every upload would read the whole events table.
+CREATE INDEX events_deletes ON events ((payload -> 'resource' ->> 'bucket'), (payload -> 'resource' ->> 'key'))
+  WHERE action = 'OBJECT_DELETED';
+
+-- Notes for the linking workers. A note is saved in the same transaction as its event, and deleted in
+-- the same transaction as the link it leads to, so neither a crash nor a race can lose a link.
+CREATE TABLE link_todo (
+  id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  note_type TEXT NOT NULL CHECK (note_type IN ('ARTIFACT_CREATED', 'FILE_READ')),
+  event_id  TEXT NOT NULL REFERENCES events(event_id),
+  -- Empty at first. A note that affects several items is replaced by one note for each of them.
+  item_id   UUID REFERENCES artifacts(id),
+  attempts  INT NOT NULL DEFAULT 0,
+  run_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX link_todo_next ON link_todo ((item_id IS NOT NULL), run_at, id);
+CREATE INDEX link_todo_event ON link_todo (event_id);
+CREATE INDEX link_todo_item ON link_todo (item_id) WHERE item_id IS NOT NULL;
 ```
 
 ### 4.8 Processor API
@@ -401,11 +420,13 @@ Lineage is read when requested, so an existing alert shows its path as soon as a
 
 ```java
 public interface LineageService {
-    void onArtifactCreated(UUID artifactId);
-    void onObjectRead(String readEventId);
+    void onArtifactCreated(String eventId);   // leaves a note, in the caller's transaction
+    void onObjectRead(String eventId);        // leaves a note, in the caller's transaction
     LineageGraph getLineage(UUID artifactId);
 }
 ```
+
+Events are **saved first and linked afterwards**. Saving an event also leaves a note in the table `link_todo`. Linking workers handle the notes, normally well under a second later.
 
 ### 7.1 Finding a file version
 If a version ID is known, use it. Otherwise use the newest version of that bucket and key with `created_at <= occurred_at` of the read or copy. If none exists yet, make no link; a later event will trigger another attempt.
@@ -431,14 +452,28 @@ If several candidates match, prefer same content, then higher containment, then 
 ### 7.3 Evidence
 Store why the link was made: read event ID, read time, shared count, child count and containment.
 
-### 7.4 Recalculation
+### 7.4 Notes and linking workers
 Recalculating a child replaces its existing edge, so repeating it is safe.
 
-| New arrival | Recalculate |
-|---|---|
-| Any artifact | That artifact |
-| A read by person P at time T | P's artifacts created from T to T + 24 hours |
-| An S3 artifact | Also children copied from that bucket and key, and artifacts created by anyone within 24 hours after they read that bucket and key |
+| Note | Left when | Recalculate |
+|---|---|---|
+| `ARTIFACT_CREATED` | A file version or prompt is stored, or its late scan succeeds | That artifact. For a file, also the copies of exactly this version, and what people created within 24 hours after they read exactly this version |
+| `FILE_READ` | A download is stored | What this person created within 24 hours after it, if it has something in common with the file that was read |
+
+A worker (`Linker.java`) handles one note in **one transaction**:
+
+1. Take a note with `FOR UPDATE SKIP LOCKED`, so that other workers take the next one.
+2. Find the items that the event affects. If there are several, replace the note by one note for each item, and stop here.
+3. Lock the item.
+4. Only then search for its parent, replace its link, and delete the note.
+
+So a transaction never links more than one item. This matters for a busy account: one download can affect thousands of items, and together they would be locked for minutes. New events are taken before the notes for single items, so they do not wait for a busy account. And because one calculation sees every event stored so far, it answers all notes that wait for the same item at once.
+
+**Why no link can be lost.** A link needs a file, a read and a later item. One of them is committed last. A note becomes visible together with its event, so when the note of the last one is handled, all three are visible. If two workers handle the same item, the second waits for the lock and searches after it has it, so the last result is based on all the data. For the same reason, the other notes for an item are deleted **before** the search and never after it: the search then sees all their events.
+
+**Why a crash is harmless.** A note disappears only together with the new link, or with the notes that replace it. After a crash both are undone, and the note is handled again. A note that fails is postponed by 1 second, then 2, 4 and so on, up to 5 minutes, so it never blocks the others and is never given up.
+
+The lineage answer has a field `pending`. It is true while a note waits for one of the shown items, or a download by the same person has not been looked at yet. The UI then says "Looking for the source" instead of "No source is known".
 
 ### 7.5 Reading the graph
 Use a recursive SQL query upwards and downwards from the artifact, with a depth limit of 20.
@@ -458,6 +493,7 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 
 - **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
 - **Skip** files over 10 MB or with an extension other than `.csv`, `.json` or `.txt`; set `scan_status` to `SKIPPED`.
+- **Settings:** `KAFKA_CONSUMERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (20) must be larger than both together.
 - **Failed fetch or scan:** save the artifact as `FAILED`, continue, and scan again later (section 12).
 - **Unreadable Kafka message:** move it to the dead-letter topic, log its offset without its content, and continue.
 - **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
@@ -537,23 +573,36 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 
 **Outage or bad message?** This decision matters most. If an outage counted as a bad message, a short database problem would empty the topic into the dead-letter topic. If a bad message counted as an outage, it would block the topic for ever. So only database errors caused by the data itself (SQLState classes 22, 23 and 54) count as the message's fault, and every other database error counts as an outage.
 
-**One writer at a time.** Every write transaction takes one Postgres lock. Scan retries run next to the Kafka consumer; without the lock, a file and the read of that file, stored at the same moment, would not see each other and would never be linked. This limits write speed, which is acceptable with one partition. To scale out, replace it with a lock per person or per file.
+**Working in parallel.** Four threads save events and four workers add links, in every instance of the processor. An earlier version took one global lock for every write. These rules replaced it:
+
+| What could go wrong | What prevents it |
+|---|---|
+| A file and the read of it, saved at the same moment, do not see each other, so their link is never made | Linking happens after the commit, from notes (section 7.4) |
+| Two workers calculate the link of one item, and the older answer wins | The row lock on that item, taken before the search |
+| An upload and the delete of the same file do not see each other, so `deleted_at` stays empty | A lock per file (`pg_advisory_xact_lock` on bucket and key) for uploads, copies and deletes |
+| The same event is saved twice | The primary key of `events`. The second transaction waits, then stops |
+| Two instances finish the same late scan | The update applies only while the scan status is still `FAILED` |
+| Two transactions wait for each other for ever | A worker locks only one item, and changes to one file wait for the lock of that file. If it happens anyway, Postgres stops one and it is tried again |
 
 **What this does not cover**
 - Kafka and Postgres each run as one copy on one machine. If its disk is lost, the data is lost. In production, use three Kafka brokers (`min.insync.replicas=2`; producers already wait for all replicas) and a replicated Postgres.
 - Kafka keeps events for 7 days, so the processor must not be down for longer.
 - If Postgres accepts a query and then never answers, the processor waits 5 minutes before it retries.
-- While Postgres is down, or a very large file is scanned (about 40 seconds for 900,000 PANs), later events wait.
+- While Postgres is down, later events wait. While a very large file is scanned (about 40 seconds for 900,000 PANs), later events in the same partition wait.
+- Four files like that at the same moment need about 1 GB of Java heap. With 700 MB the processor crashed again and again. It may use half of the memory that Docker has, so give Docker at least 4 GB.
+- An older version of the processor leaves no notes. Never run it next to this one; stop it first, as Docker Compose does.
+- During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. Nothing reports the length of `link_todo` yet.
 - After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
 - Docker does not restart a service that is only unhealthy. Kubernetes would.
 
 ## 13. Next steps
 
-1. AWS mode (M4)
-2. Metrics, Grafana dashboard and k6 load test
-3. Bulk-download policy, and detecting when a bucket becomes public
-4. Multipart uploads, multiple parents and streaming AI responses
-5. Kubernetes
+1. Make problems visible: Kafka lag, dead letters, failed scans, and the number and age of waiting notes
+2. Smaller list answers, so that opening a page cannot slow down the processing
+3. AWS mode (M4), with a time limit for every file download
+4. Bulk-download policy, and detecting when a bucket becomes public
+5. Multipart uploads, multiple parents and streaming AI responses
+6. Kubernetes
 
 ## 14. AWS setup for M4
 

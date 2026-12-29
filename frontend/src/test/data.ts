@@ -22,11 +22,13 @@ const node = ({ id, kind, label, person_id, created_at }: Artifact) => ({ id, ki
 
 export const copyLineage: Lineage = {
   artifact_id: publicCopy.id,
+  pending: false,
   nodes: [node(customers), node(publicCopy)],
   edges: [{ parent_id: customers.id, child_id: publicCopy.id, method: 'DIRECT_COPY', confidence: 'CERTAIN', evidence: { copy_source: 'prod-data/customers.csv' } }],
 }
 export const promptLineage: Lineage = {
   artifact_id: prompt.id,
+  pending: false,
   nodes: [node(customers), node(prompt)],
   edges: [{
     parent_id: customers.id, child_id: prompt.id, method: 'PII_OVERLAP', confidence: 'PROBABLE',
@@ -36,6 +38,7 @@ export const promptLineage: Lineage = {
 /** customers.csv has two children here, so the graph branches. */
 export const customersLineage: Lineage = {
   artifact_id: customers.id,
+  pending: false,
   nodes: [node(customers), node(publicCopy), node(prompt)],
   edges: [...copyLineage.edges, ...promptLineage.edges],
 }

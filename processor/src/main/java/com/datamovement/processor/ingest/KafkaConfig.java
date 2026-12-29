@@ -1,5 +1,6 @@
 package com.datamovement.processor.ingest;
 
+import com.datamovement.processor.Failures;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

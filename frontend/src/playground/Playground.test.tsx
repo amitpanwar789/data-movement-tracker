@@ -18,7 +18,7 @@ beforeEach(() => {
 function fakeBackend() {
   const state = {
     sent: [] as { path: string; body: any }[],
-    storing: true, // false: the processor is down, so nothing new gets stored
+    storing: true, linking: false, // false: the processor is down, so nothing new gets stored
     failNext: null as Response | null,
     answering: Promise.resolve() as Promise<unknown>, // the simulator and the gateway answer once this is done
     lineageAnswering: Promise.resolve() as Promise<unknown>,
@@ -105,7 +105,7 @@ function fakeBackend() {
       const path = [id]
       for (let edge; (edge = edges.find((edge) => edge.child_id === path[0])); ) path.unshift(edge.parent_id)
       return HttpResponse.json({
-        artifact_id: id, nodes: path.map((id) => artifacts.get(id)!), edges: edges.filter((edge) => path.includes(edge.child_id)),
+        artifact_id: id, pending: state.linking, nodes: state.linking ? [artifacts.get(id)!] : path.map((id) => artifacts.get(id)!), edges: state.linking ? [] : edges.filter((edge) => path.includes(edge.child_id)),
       } satisfies Lineage)
     }),
   )
@@ -395,6 +395,17 @@ test('the decision is predicted from the real policies and compared with the rea
   await press(user, 'Send the prompt')
   expect(await within(happened()).findByText('Wrong: we expected “Allowed”, but it was “Redacted”.')).toBeVisible()
   expect(within(happened()).getByText(/with the sensitive values redacted/)).toBeVisible()
+})
+
+test('while the processor is still linking, no source is not reported as the answer', async () => {
+  backend.linking = true
+  const { user } = openApp('/playground')
+  await press(user, 'Upload the file', 'Copy to team-data')
+  expect(await within(happened()).findByText('Looking for the source…')).toBeVisible()
+  expect(within(happened()).queryByText('No known source')).not.toBeInTheDocument()
+
+  backend.linking = false
+  expect(await within(happened()).findByText(/confidence certain/)).toBeVisible()
 })
 
 test('a file that could not be scanned has no final answers yet', async () => {

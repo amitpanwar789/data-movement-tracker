@@ -60,7 +60,7 @@ function AlertView({ alert }: { alert: AlertDetail }) {
       <section className="panel">
         <h2>The path of the data</h2>
         {!hasSource && (
-          <NoSource eventId={alert.event_id}>
+          <NoSource eventId={alert.event_id} pending={alert.lineage.pending}>
             No source is known yet. AWS often reports a download minutes late, and the link then appears here by itself. If it never does,
             the data came from outside the tracked buckets, or too little of it matched.
           </NoSource>

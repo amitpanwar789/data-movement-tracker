@@ -11,4 +11,5 @@ RUN useradd --system --no-create-home app
 USER app
 COPY --from=build /src/target/processor.jar /app/processor.jar
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]
+# Java would use only a quarter of the memory. Four very large files at once need about 1 GB of it.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]

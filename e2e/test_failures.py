@@ -51,7 +51,7 @@ class Failures(unittest.TestCase):
     def count_dead_letters(self):
         out = compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "localhost:9092",
                       "--topic", "activity.v1.dlq")
-        return int(out.rsplit(":", 1)[1])
+        return sum(int(line.rsplit(":", 1)[1]) for line in out.splitlines())
 
     def key(self, name):
         return f"{self.run_id}/{name}"
@@ -128,7 +128,7 @@ class Failures(unittest.TestCase):
         self.produce("activity.v1", bad)
         t.deliver(*self.files(1))
         self.assert_all_stored(1)
-        self.assertEqual(self.dead_letters().count(bad), 1)
+        t.wait_for("the dead letter", lambda: self.dead_letters().count(bad) == 1)
 
         # A replay handles the good message, and must end although the bad one comes back.
         event = {"schema_version": 1, "event_id": f"s3:{self.run_id}", "source": "aws_s3", "action": "OBJECT_READ",
@@ -139,7 +139,7 @@ class Failures(unittest.TestCase):
                                           "-Dloader.main=com.datamovement.processor.ReplayDeadLetters",
                                           "org.springframework.boot.loader.launch.PropertiesLauncher"))
         t.wait_for("the replayed event", lambda: sql(f"SELECT 1 FROM events WHERE event_id = 's3:{self.run_id}'"))
-        self.assertEqual(self.dead_letters().count(bad), 2)
+        t.wait_for("the bad message to come back", lambda: self.dead_letters().count(bad) == 2)
 
     def produce(self, topic, message):
         compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-console-producer.sh", "--bootstrap-server", "localhost:9092",
@@ -164,7 +164,7 @@ class Failures(unittest.TestCase):
         t.put_content("public-site", self.key("late.csv"), content)
         t.wait_for("the scan to be retried", lambda: t.artifact("public-site", self.key("late.csv"))["scan_status"] == "SCANNED", timeout=60)
         self.assertEqual(len(t.alerts_for(late["id"])), 1)
-        [edge] = t.lineage(copy["id"])["edges"]
+        [edge] = t.lineage(copy["id"], edges=1)["edges"]
         self.assertEqual((edge["parent_id"], edge["method"]), (late["id"], "SAME_CONTENT"))
 
     def test_8_replacing_every_container_keeps_the_data(self):
@@ -175,6 +175,27 @@ class Failures(unittest.TestCase):
         self.assertEqual(self.stored(), (5, 5, 5))
         t.deliver(*self.files(1, start=5))
         self.assert_all_stored(6)
+
+    def test_9_processor_crashes_while_it_links(self):
+        chains, records = 400, []
+        for i in range(chains):
+            content, at = t.csv(t.pans(12)), t.minutes_ago(2 * 24 * 60)
+            source, target = self.key(f"{i}.csv"), self.key(f"{i}-again.csv")
+            records += [t.upload("yash", "team-data", target, content + "\n", at + t.timedelta(minutes=10)),
+                        t.read("yash", "prod-data", source, at + t.timedelta(minutes=5)),
+                        t.upload("xena", "prod-data", source, content, at)]
+        links = lambda: int(sql(f"""
+            SELECT count(*) FROM lineage_edges e JOIN artifacts c ON c.id = e.child_id JOIN artifacts p ON p.id = e.parent_id
+            WHERE c.object_key LIKE '{self.run_id}/%-again.csv' AND c.object_key = replace(p.object_key, '.csv', '-again.csv')"""))
+        for i in range(0, len(records), 100):
+            t.deliver(*records[i:i + 100])
+        for already in (20, 150):
+            t.wait_for("linking to start", lambda: links() > already, timeout=90)
+            crash("processor")
+            self.assertLess(links(), chains, "all links existed before the crash, so this proves nothing")
+        healthy()
+        t.wait_for("every link", lambda: links() == chains, timeout=120)
+        t.wait_for("no work left", lambda: sql("SELECT count(*) FROM link_todo") == "0")
 
 
 if __name__ == "__main__":

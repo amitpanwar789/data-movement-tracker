@@ -57,8 +57,13 @@ class ArrivalOrderIT extends IntegrationTest {
         assertThat(orders).hasSize(120);
         for (List<String> order : orders) {
             clearTables();
-            process(order.toArray(String[]::new));
+            order.forEach(this::process); // links after each event
             assertThat(result()).as("order %s", order).containsExactlyInAnyOrder(expected);
+
+            clearTables();
+            save(order.toArray(String[]::new)); // links only when everything is stored
+            linkAll();
+            assertThat(result()).as("order %s, linked at the end", order).containsExactlyInAnyOrder(expected);
         }
     }
 

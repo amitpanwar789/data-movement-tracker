@@ -14,7 +14,7 @@ This is a proof of concept. It reads CloudTrail-format files from a local folder
 
 ## Run it
 
-You need Docker with Compose v2 and Python 3. About 4 GB of memory for Docker is enough to be comfortable.
+You need Docker with Compose v2 and Python 3. Give Docker at least 4 GB of memory.
 
 ```bash
 docker compose up -d --build --wait
@@ -73,13 +73,15 @@ Matching uses keyed hashes (HMAC-SHA256). Raw values are never stored in Kafka, 
 
 **Events arrive late.** A prompt is recorded at once, but CloudTrail usually reports a download minutes later. So every new event recalculates the links it could affect, and the final graph does not depend on arrival order. A test runs each of three scenarios in all 120 orders.
 
+**Save first, link afterwards.** Saving an event also saves a note in the same transaction. Workers handle the notes in parallel and add the links a moment later. A note is deleted only together with the link it led to, so neither a crash nor two events at the same moment can lose a link. [Section 7.4 of the design](docs/HLD.md#74-notes-and-linking-workers) explains why.
+
 ## When something breaks
 
 Events are delivered at least once and applied exactly once. Each step confirms its input only after its output is safe, so a crash causes a repeat, never a loss, and repeats are ignored by event ID.
 
 | Failure | What happens |
 |---|---|
-| A service crashes | Docker restarts it and it continues where it stopped |
+| A service crashes, even while it adds links | Docker restarts it and it continues where it stopped |
 | Postgres is down | Events wait in Kafka and are retried until it is back |
 | Kafka is down | The connector retries; the gateway answers 503 and sends nothing to the AI provider |
 | A message can never be processed | It moves to a dead-letter topic, so it does not block the others |

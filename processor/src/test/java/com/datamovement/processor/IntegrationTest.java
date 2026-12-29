@@ -2,6 +2,7 @@ package com.datamovement.processor;
 
 import com.datamovement.processor.ingest.EventParser;
 import com.datamovement.processor.ingest.EventProcessor;
+import com.datamovement.processor.lineage.Linker;
 import com.datamovement.processor.scan.DataType;
 import com.datamovement.processor.scan.Fingerprinter;
 import java.io.IOException;
@@ -37,8 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
         "FINGERPRINT_KEY=" + TestData.KEY,
-        // Tests start scan retries themselves.
-        "SCAN_RETRY_SECONDS=3600"})
+        // Tests start scan retries and linking themselves.
+        "SCAN_RETRY_SECONDS=3600", "LINK_WORKERS=0"})
 @AutoConfigureMockMvc
 @Import(IntegrationTest.Containers.class)
 public abstract class IntegrationTest {
@@ -66,12 +67,12 @@ public abstract class IntegrationTest {
         /** Docker Compose creates the topic in real use. */
         @Bean
         NewTopic topic() {
-            return new NewTopic("activity.v1", 1, (short) 1);
+            return new NewTopic("activity.v1", 4, (short) 1);
         }
 
         @Bean
         NewTopic deadLetterTopic() {
-            return new NewTopic("activity.v1.dlq", 1, (short) 1);
+            return new NewTopic("activity.v1.dlq", 4, (short) 1);
         }
     }
 
@@ -81,6 +82,8 @@ public abstract class IntegrationTest {
     private EventParser parser;
     @Autowired
     private EventProcessor processor;
+    @Autowired
+    protected Linker linker;
     @Autowired
     private Fingerprinter fingerprinter;
 
@@ -104,8 +107,21 @@ public abstract class IntegrationTest {
         jdbc.sql("TRUNCATE events CASCADE").update();
     }
 
-    /** Applies events directly, without Kafka, in the given order. */
+    /** Applies events directly, without Kafka, in the given order, and then adds the links. */
     protected void process(String... events) {
+        save(events);
+        linkAll();
+    }
+
+    /** Handles every waiting note, as the background workers would. */
+    protected void linkAll() {
+        while (linker.linkNext()) {
+            // The next note.
+        }
+    }
+
+    /** Only saves the events. Their links are still missing. */
+    protected void save(String... events) {
         for (String event : events) {
             try {
                 processor.process(parser.parse(event), event);
@@ -122,6 +138,15 @@ public abstract class IntegrationTest {
             Path file = OBJECTS.resolve(path).resolve(version);
             Files.createDirectories(file.getParent());
             Files.writeString(file, "id,value\n" + String.join("\n", values));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** From now on the content cannot be fetched. */
+    protected static void removeFile(String path, String version) {
+        try {
+            Files.deleteIfExists(OBJECTS.resolve(path).resolve(version));
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -191,6 +216,7 @@ public abstract class IntegrationTest {
 
     /** Child event id to "parent event id, method, confidence". */
     protected Map<String, String> links() {
+        linkAll();
         Map<String, String> links = new TreeMap<>();
         jdbc.sql("""
                 SELECT c.event_id AS child, concat_ws(' ', p.event_id, e.method, e.confidence) AS link

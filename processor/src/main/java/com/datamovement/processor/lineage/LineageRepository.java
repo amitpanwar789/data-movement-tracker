@@ -108,37 +108,47 @@ class LineageRepository {
     /**
      * The artifacts whose parent may change because this artifact now exists: the artifact itself,
      * copies of the file, and anything created by a person within the window after they read the file.
-     * Only copies and reads that mean exactly this version count. A read without a version means the
-     * newest one at that time, so it is skipped if an even newer version already existed.
+     * Only copies and reads that mean exactly this version count. Without a version ID they mean the
+     * newest version at that time, so the time must be before the next version was created. For the
+     * creator of the next version it is the one after that, because nothing is its own source.
      */
     List<UUID> findAffectedByArtifact(String eventId) {
         return jdbc.sql("""
-                SELECT id FROM artifacts WHERE event_id = :eventId
+                WITH new AS (SELECT * FROM artifacts WHERE event_id = :eventId),
+                later AS (
+                    SELECT v.id, v.created_at, row_number() OVER (ORDER BY v.created_at, v.event_id) AS n
+                    FROM new
+                    JOIN artifacts v ON v.bucket = new.bucket AND v.object_key = new.object_key
+                                    AND (v.created_at, v.event_id) > (new.created_at, new.event_id)
+                    ORDER BY v.created_at, v.event_id
+                    LIMIT 2),
+                next AS (
+                    SELECT (SELECT id FROM later WHERE n = 1) AS id,
+                           coalesce((SELECT created_at FROM later WHERE n = 1), 'infinity') AS created_at,
+                           coalesce((SELECT created_at FROM later WHERE n = 2), 'infinity') AS second_created_at)
+                SELECT id FROM new
                 UNION
                 SELECT c.id
-                FROM artifacts new
+                FROM new
+                CROSS JOIN next
                 JOIN artifacts c ON c.copy_source_bucket = new.bucket AND c.copy_source_key = new.object_key
-                WHERE new.event_id = :eventId
-                  AND (c.copy_source_version = new.version_id
-                       OR (c.copy_source_version IS NULL AND new.created_at <= c.created_at))
+                WHERE c.copy_source_version = new.version_id
+                   OR (c.copy_source_version IS NULL
+                       AND c.created_at >= new.created_at
+                       AND c.created_at < CASE WHEN c.id = next.id THEN next.second_created_at ELSE next.created_at END)
                 UNION
                 SELECT c.id
-                FROM artifacts new
+                FROM new
+                CROSS JOIN next
                 JOIN object_reads r ON r.bucket = new.bucket AND r.object_key = new.object_key
                 JOIN artifacts c ON c.person_id = r.person_id
                                 AND c.created_at BETWEEN r.read_at
                                                      AND r.read_at + make_interval(hours => :windowHours)
-                WHERE new.event_id = :eventId
-                  AND c.copy_source_bucket IS NULL
+                WHERE c.copy_source_bucket IS NULL
                   AND (r.version_id = new.version_id
                        OR (r.version_id IS NULL
-                           AND new.created_at <= r.read_at
-                           AND NOT EXISTS (SELECT 1
-                                           FROM artifacts newer
-                                           WHERE newer.bucket = new.bucket AND newer.object_key = new.object_key
-                                             AND newer.id <> c.id
-                                             AND (newer.created_at, newer.event_id) > (new.created_at, new.event_id)
-                                             AND newer.created_at <= r.read_at)))
+                           AND r.read_at >= new.created_at
+                           AND r.read_at < CASE WHEN c.id = next.id THEN next.second_created_at ELSE next.created_at END))
                 """)
                 .param("eventId", eventId)
                 .param("windowHours", windowHours)

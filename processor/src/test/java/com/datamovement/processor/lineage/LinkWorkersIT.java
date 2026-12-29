@@ -25,7 +25,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.RepetitionInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -86,16 +86,20 @@ class LinkWorkersIT extends IntegrationTest {
     /**
      * Two workers calculate the link of one prompt. The first searches before the read is stored, and is
      * slow to save its answer "no source". It must not overwrite the newer answer of the second. If the
-     * read affects two items, the second only leaves a note for each, and the first must not delete it.
+     * read affects two items, the second only leaves a note for each. The first must not delete it, and its
+     * own note for the prompt must not be taken for one that still waits.
      */
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aSlowWorkerDoesNotOverwriteANewerResult(boolean readAffectsTwoItems) throws Exception {
+    @CsvSource({"false, false", "true, false", "true, true"})
+    void aSlowWorkerDoesNotOverwriteANewerResult(boolean readAffectsTwoItems, boolean firstHasANoteForTheItem) throws Exception {
         process(upload("s3:up", "xena", 0, FILE, "v1", pans(0, 50)));
         if (readAffectsTwoItems) {
             process(upload("s3:second", YASH_AWS, 10, "team-data/second.csv", "v1", pans(0, 30)));
         }
         save(prompt("ai:p", 10, "BLOCK", "pan-in-prompt", pans(0, 40)));
+        if (firstHasANoteForTheItem) {
+            jdbc.sql("UPDATE link_todo SET item_id = (SELECT id FROM artifacts WHERE event_id = 'ai:p')").update();
+        }
 
         CountDownLatch searched = new CountDownLatch(1);
         CountDownLatch mayContinue = new CountDownLatch(1);
@@ -216,9 +220,9 @@ class LinkWorkersIT extends IntegrationTest {
         assertThat(links()).hasSize(31);
     }
 
-    /** The first calculation already sees all the events, so the other notes for the same item are done too. */
+    /** The calculation will see all the events, so one note for each item is enough. */
     @Test
-    void oneCalculationAnswersAllNotesForAnItem() {
+    void anItemHasOnlyOneWaitingNote() {
         process(upload("s3:up", "xena", 0, FILE, "v1", pans(0, 20)),
                 upload("s3:a", YASH_AWS, 10, "team-data/a.csv", "v1", pans(0, 20)),
                 upload("s3:b", YASH_AWS, 10, "team-data/b.csv", "v1", pans(0, 20)));
@@ -226,12 +230,49 @@ class LinkWorkersIT extends IntegrationTest {
             save(read("s3:read" + i, YASH_AWS, i, FILE, null));
             linker.linkNext();
         }
-        assertThat(count("link_todo")).isEqualTo(10);
-        linker.linkNext();
-        linker.linkNext();
-        assertThat(count("link_todo")).isZero();
+        assertThat(count("link_todo")).isEqualTo(2);
+        linkAll();
         assertThat(evidenceFor("s3:a")).containsEntry("read_event_id", "s3:read4");
         assertThat(evidenceFor("s3:b")).containsEntry("read_event_id", "s3:read4");
+    }
+
+    /**
+     * A file that is written, read and deleted all day. Each step may only look at the neighbours of one
+     * version. An earlier design looked at all of them, and one upload took minutes.
+     */
+    @Test
+    void aBusyFileStaysFast() {
+        int versions = 3000;
+        jdbc.sql("""
+                INSERT INTO events (event_id, source, action, person_id, occurred_at, payload)
+                SELECT 's3:' || kind || i, 'aws_s3', action, 'p' || i % 50, :start + i * interval '20 seconds' + after,
+                       jsonb_build_object('resource', jsonb_build_object('bucket', 'prod-data', 'key', 'busy.csv', 'version_id', NULL))
+                FROM generate_series(1, :versions) i,
+                     (VALUES ('v', 'OBJECT_UPLOADED', interval '0'), ('r', 'OBJECT_READ', interval '5 seconds'),
+                             ('d', 'OBJECT_DELETED', interval '10 seconds')) AS steps (kind, action, after)
+                """).param("start", START).param("versions", versions).update();
+        jdbc.sql("""
+                INSERT INTO artifacts (id, kind, event_id, person_id, created_at, bucket, object_key, version_id, sha256, scan_status)
+                SELECT gen_random_uuid(), 'S3_OBJECT', event_id, person_id, occurred_at, 'prod-data', 'busy.csv', event_id, event_id, 'SCANNED'
+                FROM events WHERE action = 'OBJECT_UPLOADED'
+                """).update();
+        jdbc.sql("""
+                INSERT INTO object_reads (event_id, person_id, bucket, object_key, read_at)
+                SELECT event_id, person_id, 'prod-data', 'busy.csv', occurred_at FROM events WHERE action = 'OBJECT_READ'
+                """).update();
+        jdbc.sql("ANALYZE").update();
+
+        // In the middle of the day, each with a neighbour on both sides.
+        String[] events = new String[20];
+        for (int i = 0; i < events.length; i += 2) {
+            events[i] = upload("s3:new" + i, YASH_AWS, 400 + i, "prod-data/busy.csv", "new" + i, pans(0, 20));
+            events[i + 1] = delete("s3:gone" + i, 401 + i, "prod-data/busy.csv", null);
+        }
+        long start = System.nanoTime();
+        save(events);
+        linkAll();
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(10));
+        assertThat(count("artifacts WHERE deleted_at IS NOT NULL")).isPositive();
     }
 
     // ---- What the API says in the meantime

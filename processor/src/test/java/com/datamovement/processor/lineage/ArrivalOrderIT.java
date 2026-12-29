@@ -41,6 +41,18 @@ class ArrivalOrderIT extends IntegrationTest {
                 "deleted s3:v2");
     }
 
+    /** Every delete belongs to the version that was the newest at its time, however late that version arrives. */
+    @Test
+    void repeatedUploadsAndDeletesInAnyOrder() {
+        assertSameResultInAnyOrder(List.of(
+                upload("s3:v1", "xena", 0, FILE, "v1", pans(0, 5)),
+                delete("s3:d1", 1, FILE, null),
+                upload("s3:v2", "xena", 2, FILE, "v2", pans(0, 5)),
+                delete("s3:d2", 4, FILE, "v1"),
+                upload("s3:v3", "xena", 2, FILE, "v3", pans(0, 5))),
+                "deleted s3:v1");
+    }
+
     @Test
     void competingParentsInAnyOrder() {
         assertSameResultInAnyOrder(List.of(

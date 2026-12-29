@@ -328,6 +328,20 @@ CREATE TABLE link_todo (
 CREATE INDEX link_todo_next ON link_todo ((item_id IS NOT NULL), run_at, id);
 CREATE INDEX link_todo_event ON link_todo (event_id);
 CREATE INDEX link_todo_item ON link_todo (item_id) WHERE item_id IS NOT NULL;
+
+-- When the event was stored. run_at cannot tell how long a note has waited, because it moves on after a failure.
+ALTER TABLE link_todo ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- A file that is written and read all day has thousands of versions and reads. These indexes find the
+-- neighbours of one version, and the reads between two versions, without looking at all of them.
+CREATE INDEX artifacts_versions ON artifacts (bucket, object_key, created_at, event_id);
+CREATE INDEX object_reads_file_time ON object_reads (bucket, object_key, read_at);
+DROP INDEX object_reads_object;
+
+-- Taking the next note passes over the notes deleted since the last cleaning. By default Postgres cleans
+-- a table only after a fifth of it has changed.
+ALTER TABLE link_todo SET (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 1000,
+                           autovacuum_vacuum_cost_delay = 0);
 ```
 
 ### 4.8 Processor API
@@ -463,7 +477,7 @@ Recalculating a child replaces its existing edge, so repeating it is safe.
 A worker (`Linker.java`) handles one note in **one transaction**:
 
 1. Take a note with `FOR UPDATE SKIP LOCKED`, so that other workers take the next one.
-2. Find the items that the event affects. If there are several, replace the note by one note for each item, and stop here.
+2. Find the items that the event affects. If there are several, replace the note by one note for each item, and stop here. An item that already has a waiting note gets no second one, because its calculation will see this event too. A note that a worker is handling right now does not count as waiting: that calculation may have started too early.
 3. Lock the item.
 4. Only then search for its parent, replace its link, and delete the note.
 
@@ -493,7 +507,8 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 
 - **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
 - **Skip** files over 10 MB or with an extension other than `.csv`, `.json` or `.txt`; set `scan_status` to `SKIPPED`.
-- **Settings:** `KAFKA_CONSUMERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (20) must be larger than both together.
+- **Confirming to Kafka** happens after every 10 events. After a crash, up to 10 are delivered again, which changes nothing.
+- **Settings:** `KAFKA_CONSUMERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (`DB_POOL_SIZE`, 20) must be larger than both together.
 - **Failed fetch or scan:** save the artifact as `FAILED`, continue, and scan again later (section 12).
 - **Unreadable Kafka message:** move it to the dead-letter topic, log its offset without its content, and continue.
 - **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
@@ -657,8 +672,53 @@ kafka-exporter --------------+         +-------> Grafana dashboard
 - **The queue is measured from outside.** The processor cannot report its own queue while it is down. Kafka's own number is -1 for a partition where nothing was ever processed, so the rules calculate it from the positions.
 - **Unknown is not zero.** If the database fails or hangs, the processor reports "unknown" instead of its last number.
 - **A loss stays visible.** After Kafka deleted unprocessed events, the processor goes on without an error. `EventsLost` therefore stays for a day.
-- **Quiet when all is well.** Alerts wait a while, so that a restart, a short burst or one very large file raises nothing. Each alert says what to do.
+- **Quiet when all is well.** Alerts wait a while, so that a restart, a short burst or one very large file raises nothing. Each alert says what to do. One case can still look like a stop: ten files with close to a million values each, one after the other in the same partition, because the position moves only after every 10 events.
 - **The metrics of the gateway have their own port**, because its callers have no business reading them.
 - **Logs** are JSON in every service, and Docker keeps 30 MB for each. There is no central log search and no tracing, which would be too heavy for this project.
 
 **Tests:** `monitoring/alerts.test.yml` tests every rule on made-up numbers, also that it does not fire too early. `e2e/test_monitoring.py` causes the real failures on the running system, and checks that every chart gets data.
+
+## 17. Capacity and bottlenecks
+
+Measured on one machine with 4 cores that also ran the load generator, with generated events: 40% uploads, 10% copies and 50% downloads of small files. **The numbers compare variants. They do not predict a real server.**
+
+### How it scales
+
+Measured before the improvements at the end of this section.
+
+| Changed | Events saved per second | Meaning |
+|---|---|---|
+| 1, 2, 4 threads | 309, 467, 705 | More threads help up to about 4 |
+| 8, 16 threads | 671, 757 | They wait for Postgres to write to disk |
+| 1, 2, 3 processors with half a core each | 146, 299, 428 | Processors scale almost perfectly while the CPU is the limit |
+| Postgres with 0.5, 1, 2 cores | 207, 467, 637 | A small Postgres limits everything, however many processors there are |
+
+To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up -d --scale processor=3`. Each processor has 4 threads, so there should be 4 partitions for each. Without `PROCESSOR_MEMORY`, each may use half of Docker's memory. Postgres allows 100 connections and each processor opens 20, so for more than 4 processors lower `DB_POOL_SIZE`.
+
+**Overload with failures:** two processors got 1,500 events per second for 4 minutes, about 1.5 times what they could do. In between, one of them and then Postgres were killed. All 360,000 events were stored, none became a dead letter, and the queue was empty 142 seconds after the load ended. The last link came 6 minutes later.
+
+### Which part is the bottleneck, and when
+
+| Condition | Bottleneck | Why | What reduces it |
+|---|---|---|---|
+| Many small files | Postgres, writing to disk | Every event is one transaction, and each commit waits for the disk | **Save 50 events in one transaction: 1,217 per second in a prototype, instead of about 790** |
+| Files with many values | Postgres, storing fingerprints | 1,000 values take 144 ms, nearly all of the time | Store them as 32 bytes instead of 64 characters, and in larger groups |
+| Slow or few processors | Processor CPU | Scanning and hashing | More processors |
+| Most events concern one file or one person | One partition, so one thread | The Kafka key is the file or the person | **Spread events evenly, because their order does not matter: in a prototype, the prompts of one account went from 641 to 927 per second, and one busy file from 297 to 400** |
+| Events arrive faster than links are made | Linking, searching for the source | The later a note is handled, the more items it affects | It catches up by itself. Fewer values to compare for very active people |
+| Many open UI pages and a large database | Postgres, list queries | With 1 million events a page takes 1 to 3 seconds, every 2 seconds. With 12 open pages, saving an event took 7.7 seconds instead of 0.5 | Smaller lists, better indexes, a separate connection pool or a read replica |
+| 3,000 prompts per second | Nothing yet | The gateway used 0.7 cores | More gateways |
+
+### What this review changed
+
+| Problem | Before | After |
+|---|---|---|
+| Finding what a new version of a very busy file affects | 679 ms for each version, never caught up | 13 ms |
+| Marking versions as deleted, for a file with 3,000 versions and 300 deletes | More than 100 seconds for each upload | Less than 0.05 seconds |
+| Linking notes during the overload | 6.6 million, 46 for each item | At most one waiting for each item |
+| Every event was confirmed to Kafka alone | About 700 events per second | About 790, confirming every 10 events |
+| The gateway opened a new connection for nearly every prompt | At 3,000 per second 10% failed | None fail, and the bundled fake AI's answer takes less than 38 ms for 95% of them |
+
+Two ideas brought nothing when measured, and were dropped: confirming to Kafka without waiting for the answer, and letting Postgres delay commits to write several at once.
+
+Try it: `docker compose exec simulator simulator load s3 -rate 500 -seconds 60`, and `-h` for more, such as `-hot-file 90`.

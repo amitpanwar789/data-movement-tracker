@@ -54,7 +54,7 @@ public class EventProcessor {
             }
             case OBJECT_DELETED -> {
                 repository.lockFile(event.resource());
-                repository.updateDeletedAt(event.resource());
+                repository.updateDeletedAt(event.resource(), event.occurredAt());
             }
             case PROMPT_SUBMITTED -> storePrompt(event, personId);
         }
@@ -82,7 +82,7 @@ public class EventProcessor {
             log.warn("Event {} describes a file version that is already stored", event.eventId());
             return;
         }
-        repository.updateDeletedAt(file);
+        repository.updateDeletedAt(file, event.occurredAt());
         lineage.onArtifactCreated(event.eventId());
         alerts.onS3Artifact(event.eventId(), artifactId.get(), file.bucket(), scan.findings());
     }

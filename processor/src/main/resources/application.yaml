@@ -52,8 +52,10 @@ spring:
         # far higher, or a message that arrived compressed could not be moved.
         max.request.size: 67108864
     listener:
-      # Commit each offset once the listener method, and so its transaction, has finished.
-      ack-mode: record
+      # Confirm to Kafka after each group of up to 10 events (max-poll-records), when their transactions have
+      # finished. After a crash up to 10 are delivered again, which changes nothing. Confirming each one
+      # alone cost more than a tenth of the speed.
+      ack-mode: batch
       # Threads. More than the number of partitions brings nothing.
       concurrency: ${KAFKA_CONSUMERS:4}
   # One thread for scan retries, which can take long, and one for reading the gauges.

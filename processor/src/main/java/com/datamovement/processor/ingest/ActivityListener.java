@@ -16,7 +16,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Reads the topic one record at a time. Returning normally commits the offset; KafkaConfig decides
+ * Reads the topic one record at a time. Returning normally means that it is done; KafkaConfig decides
  * what happens to a record that throws.
  */
 @Component

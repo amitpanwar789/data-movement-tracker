@@ -122,7 +122,7 @@ Every service reports numbers, and Prometheus collects them every 5 seconds. The
 | `LinkingBehind` | Alerts may not show their source yet |
 | `ProcessorDown`, `ServiceDown`, `DatabaseDown`, `ServiceKeepsRestarting` | Something is broken |
 
-Alerts are only shown. Sending them by e-mail or Slack needs Prometheus Alertmanager and an address of yours.
+Alerts are only shown here. Sending them by e-mail or Slack needs Prometheus Alertmanager and an address of yours.
 
 See it work: stop the processor, put some load on the system, watch the queue grow, and start the processor again.
 
@@ -145,6 +145,22 @@ make monitoring
 ```
 
 [Section 16 of the design](docs/HLD.md#16-monitoring) explains the choices.
+
+## Under load
+
+Kafka divides the events among all processors. Start three of them, with enough partitions:
+
+```bash
+PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up -d --scale processor=3
+```
+
+Then put load on the system, and watch it on the dashboard:
+
+```bash
+docker compose exec simulator simulator load s3 -rate 500 -seconds 60
+```
+
+Usually the limit is Postgres, not the processors. [Section 17 of the design](docs/HLD.md#17-capacity-and-bottlenecks) shows what was measured, which part is the bottleneck under which condition, and what would help.
 
 ## Design choices
 
@@ -185,6 +201,6 @@ Without `make`, run `docker compose down -v` and delete everything inside `runti
 - Encrypted, masked or screenshotted data cannot be matched.
 - Only prompts sent through the gateway are seen, not the ChatGPT website.
 - CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers.
-- No login on the API or the UI, and no load testing yet.
+- No login on the API or the UI.
 
 The full design, more limits and next steps are in [docs/HLD.md](docs/HLD.md).

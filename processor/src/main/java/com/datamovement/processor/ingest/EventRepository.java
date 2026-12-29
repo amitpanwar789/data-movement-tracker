@@ -4,6 +4,8 @@ import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
 import com.datamovement.processor.TrackerProperties;
 import com.datamovement.processor.scan.Finding;
 import com.datamovement.processor.scan.ScanResult;
+import java.sql.Types;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -162,30 +164,40 @@ public class EventRepository {
     }
 
     /**
-     * Recalculates deleted_at for every version of a file from the stored delete events, so the result
-     * is the same whether the upload or the delete arrives first. A delete without a version applies
-     * to the newest version at that time. The caller must hold {@link #lockFile}.
+     * Recalculates deleted_at from the stored delete events, after a version was created or deleted at the
+     * given time. The result is the same whether the upload or the delete arrives first. A delete without
+     * a version applies to the newest version at that time. So this can only concern the named version, the
+     * newest one at that time, and the one before it. The caller must hold {@link #lockFile}.
      */
-    void updateDeletedAt(ObjectRef file) {
+    void updateDeletedAt(ObjectRef file, OffsetDateTime at) {
         jdbc.sql("""
+                WITH affected AS (
+                    SELECT id FROM artifacts
+                    WHERE bucket = :bucket AND object_key = :key AND version_id = :version
+                    UNION
+                    (SELECT id FROM artifacts
+                     WHERE bucket = :bucket AND object_key = :key AND created_at <= :at
+                     ORDER BY created_at DESC, event_id DESC
+                     LIMIT 2))
                 UPDATE artifacts a
                 SET deleted_at = (
                     SELECT min(d.occurred_at)
                     FROM events d
                     WHERE d.action = 'OBJECT_DELETED'
-                      AND d.payload -> 'resource' ->> 'bucket' = a.bucket
-                      AND d.payload -> 'resource' ->> 'key' = a.object_key
+                      AND d.payload -> 'resource' ->> 'bucket' = :bucket
+                      AND d.payload -> 'resource' ->> 'key' = :key
                       AND CASE WHEN d.payload -> 'resource' ->> 'version_id' IS NOT NULL
                           THEN d.payload -> 'resource' ->> 'version_id' = a.version_id
-                          ELSE a.id = (
-                              SELECT v.id
-                              FROM artifacts v
-                              WHERE v.bucket = a.bucket AND v.object_key = a.object_key
-                                AND v.created_at <= d.occurred_at
-                              ORDER BY v.created_at DESC, v.event_id DESC
-                              LIMIT 1)
+                          ELSE d.occurred_at >= a.created_at
+                               AND d.occurred_at < coalesce((
+                                   SELECT later.created_at
+                                   FROM artifacts later
+                                   WHERE later.bucket = :bucket AND later.object_key = :key
+                                     AND (later.created_at, later.event_id) > (a.created_at, a.event_id)
+                                   ORDER BY later.created_at, later.event_id
+                                   LIMIT 1), 'infinity')
                           END)
-                WHERE a.bucket = :bucket AND a.object_key = :key
+                WHERE a.id IN (SELECT id FROM affected)
                   -- Most files have no delete, and then no row is locked or changed.
                   AND EXISTS (SELECT 1 FROM events d
                               WHERE d.action = 'OBJECT_DELETED'
@@ -194,6 +206,8 @@ public class EventRepository {
                 """)
                 .param("bucket", file.bucket())
                 .param("key", file.key())
+                .param("version", file.versionId(), Types.VARCHAR)
+                .param("at", at)
                 .update();
     }
 }

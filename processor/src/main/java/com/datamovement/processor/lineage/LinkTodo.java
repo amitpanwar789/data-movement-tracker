@@ -46,11 +46,21 @@ class LinkTodo {
                 .optional();
     }
 
-    /** Replaces the note by one note for each item. They keep its age. */
+    /**
+     * Replaces the note by one note for each item, with the same age. An item needs only one waiting note,
+     * because its calculation will see all events. Without this, a busy hour would leave millions. But a
+     * note that a worker has already taken does not count: that calculation may have started too early to
+     * see this event. SKIP LOCKED leaves such notes out.
+     */
     void split(Note note, List<UUID> items) {
         jdbc.sql("""
+                WITH waiting AS (
+                    SELECT item_id FROM link_todo WHERE item_id = ANY(CAST(:items AS uuid[]))
+                    FOR KEY SHARE SKIP LOCKED)
                 INSERT INTO link_todo (note_type, event_id, item_id, created_at)
-                SELECT note_type, event_id, unnest(CAST(:items AS uuid[])), created_at FROM link_todo WHERE id = :id
+                SELECT note.note_type, note.event_id, item.id, note.created_at
+                FROM link_todo note, unnest(CAST(:items AS uuid[])) AS item (id)
+                WHERE note.id = :id AND item.id NOT IN (SELECT item_id FROM waiting)
                 """)
                 .param("id", note.id())
                 .param("items", items.stream().map(UUID::toString).toArray(String[]::new))

@@ -44,8 +44,14 @@ func newKafkaClient(cfg config) (*kgo.Client, error) {
 }
 
 func newUpstreamClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// By default only 2 connections stay open, so under load nearly every prompt opens a new one, until
+	// the machine has no free ports left.
+	transport.MaxIdleConnsPerHost = 500
+	transport.MaxIdleConns = 500
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: transport,
 		// Following a redirect could send the prompt to an unexpected host.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}

@@ -527,6 +527,7 @@ frontend/         React, with its own browser tests in frontend/e2e
 monitoring/       alert rules with their tests, and the Grafana dashboard
 e2e/              end-to-end tests, CloudTrail fixtures and sample files
 docs/HLD.md       this document
+docs/resilience-and-load-testing.md   what was broken on purpose, and how the system reacted
 docker-compose.yml
 Makefile          make up, make test, make e2e, make demo
 ```

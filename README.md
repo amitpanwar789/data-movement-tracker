@@ -105,6 +105,8 @@ make replay-dlq
 
 Kafka and Postgres run as single copies on your machine, so this protects against crashes but not against losing the disk. [Section 12 of the design](docs/HLD.md#12-failure-handling) has the details.
 
+[Resilience and load testing](docs/resilience-and-load-testing.md) describes 17 failures one by one: what was stopped, killed or frozen, for how long, and what the monitoring showed. It also has the load tests.
+
 ## Monitoring
 
 | Address | Shows |

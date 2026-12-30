@@ -10,6 +10,8 @@ CloudTrail records -> s3-connector (Go) --+
 User -> ai-gateway (Go) -> AI provider ---+            scan, lineage, policies, alerts
 ```
 
+**[Scope](docs/scope.md):** the core of this project is the history of a file in S3: where it came from, who moved it, and how sure we are, even after an edit outside S3. The document says what works today and what is planned.
+
 This is a proof of concept. It reads CloudTrail-format files from a local folder. **It has not been connected to a real AWS account.**
 
 ## Run it
@@ -202,7 +204,7 @@ Without `make`, run `docker compose down -v` and delete everything inside `runti
 
 - Encrypted, masked or screenshotted data cannot be matched.
 - Only prompts sent through the gateway are seen, not the ChatGPT website.
-- CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers.
+- CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers. More file types are [planned](docs/scope.md#file-types).
 - No login on the API or the UI.
 
 The full design, more limits and next steps are in [docs/HLD.md](docs/HLD.md).

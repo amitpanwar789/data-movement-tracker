@@ -12,7 +12,9 @@ Track sensitive data as it moves through AWS S3 and into AI prompts, and explain
 
 We never see Y's laptop. We see the download, then compare what comes back with what Y downloaded.
 
-### In scope
+The project now concentrates on lineage for files in S3. [scope.md](scope.md) sets that boundary, with the planned file types. The lists below describe the first version.
+
+### In scope of the first version
 - S3 upload, download, copy and delete events, taken from CloudTrail records
 - AI gateway that allows, redacts or blocks prompts
 - Detection of Indian PAN, Aadhaar and card numbers in CSV, JSON and TXT files up to 10 MB
@@ -527,6 +529,7 @@ frontend/         React, with its own browser tests in frontend/e2e
 monitoring/       alert rules with their tests, and the Grafana dashboard
 e2e/              end-to-end tests, CloudTrail fixtures and sample files
 docs/HLD.md       this document
+docs/scope.md     what the project does first, and what waits
 docs/resilience-and-load-testing.md   what was broken on purpose, and how the system reacted
 docker-compose.yml
 Makefile          make up, make test, make e2e, make demo
@@ -608,11 +611,12 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 
 ## 13. Next steps
 
+First the order of work in [scope.md](scope.md#order-of-work). These wait until it is complete:
+
 1. Smaller list answers, so that opening a page cannot slow down the processing
-2. AWS mode (M4), with a time limit for every file download
-3. Bulk-download policy, and detecting when a bucket becomes public
-4. Multipart uploads, multiple parents and streaming AI responses
-5. Kubernetes
+2. Bulk-download policy, and detecting when a bucket becomes public
+3. Multipart uploads, multiple parents and streaming AI responses
+4. Kubernetes
 
 ## 14. AWS setup for M4
 

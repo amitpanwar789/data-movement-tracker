@@ -68,14 +68,17 @@ To use a real AI provider with an OpenAI-compatible API, set `UPSTREAM_BASE_URL`
 | What happened | Evidence | Confidence |
 |---|---|---|
 | S3 copy | The event names the source file | Certain |
-| Downloaded and re-uploaded unchanged | Same person read it within 24 hours, same SHA-256 | High |
-| Downloaded, edited, then uploaded or pasted | Same person read it within 24 hours; at least 10 matching values, making up at least half of the new content | Probable |
+| Downloaded and re-uploaded unchanged, any file type | Same person read it within 24 hours, same SHA-256 | High |
+| Downloaded and saved in another format, such as Word to PDF | Same person read it within 24 hours, same content | High |
+| Downloaded, edited, then uploaded | Same person read it within 24 hours, most of the same content | Probable |
+| Only a part of it was used | Same person read it within 24 hours, some of the same content | Possible |
+| Downloaded, then pasted into a prompt | Same person read it within 24 hours; at least 10 matching PAN, Aadhaar or card numbers, at least half of those in the prompt | Probable |
 
-Matching uses keyed hashes (HMAC-SHA256). Raw values are never stored in Kafka, Postgres or logs.
+**Files are compared by their content**, so the name, the format and the order of table columns make no difference. The text is cut into overlapping groups of 20 characters, a table into pairs of values from the same row, and each piece becomes a keyed number (HMAC-SHA256). Raw values and text are never stored in Kafka, Postgres or logs. [How content is compared](docs/scope.md#how-content-is-compared) explains it with an example, the measurements, and what it cannot recognise.
 
 **Events arrive late.** A prompt is recorded at once, but CloudTrail usually reports a download minutes later. So every new event recalculates the links it could affect, and the final graph does not depend on arrival order. A test runs each of three scenarios in all 120 orders.
 
-**Save first, link afterwards.** Saving an event also saves a note in the same transaction. Workers handle the notes in parallel and add the links a moment later. A note is deleted only together with the link it led to, so neither a crash nor two events at the same moment can lose a link. [Section 7.4 of the design](docs/HLD.md#74-notes-and-linking-workers) explains why.
+**Save first, read and link afterwards.** An event is stored at once. Then one group of workers reads the files, and another one adds the links from notes that are saved together with the data. A note is deleted only together with the link it led to, so neither a crash nor two events at the same moment can lose a link. [Section 7.4 of the design](docs/HLD.md#74-notes-and-linking-workers) explains why.
 
 ## When something breaks
 
@@ -87,7 +90,8 @@ Events are delivered at least once and applied exactly once. Each step confirms 
 | Postgres is down | Events wait in Kafka and are retried until it is back |
 | Kafka is down | The connector retries; the gateway answers 503 and sends nothing to the AI provider |
 | A message can never be processed | It moves to a dead-letter topic, so it does not block the others |
-| A file cannot be fetched | The scan is retried until it works; the missing alert and links are then added |
+| A file cannot be fetched | It is tried again until it works; the missing alert and links are then added |
+| A broken or malicious file hangs or eats all memory | It is read in a separate process, which is stopped. Everything else goes on |
 
 See it happen. This kills and stops the real containers, and takes about five minutes:
 
@@ -123,7 +127,7 @@ Every service reports numbers, and Prometheus collects them every 5 seconds. The
 | `ProcessingStopped` | Events wait in a partition, and none was processed for 2 minutes. It also fires when every service looks healthy |
 | `ProcessingTooSlow` | More events arrive than are processed |
 | `EventsLost` | Kafka deleted events before they were processed |
-| `LinkingBehind` | Alerts may not show their source yet |
+| `ScanningBehind`, `LinkingBehind` | New files are not read yet, or alerts may not show their source yet |
 | `ProcessorDown`, `ServiceDown`, `DatabaseDown`, `ServiceKeepsRestarting` | Something is broken |
 
 Alerts are only shown here. Sending them by e-mail or Slack needs Prometheus Alertmanager and an address of yours.
@@ -142,7 +146,7 @@ docker compose exec simulator simulator load s3 -rate 200 -seconds 60
 docker compose start processor
 ```
 
-This causes nine kinds of failures and checks that the right alerts fire and go away. It takes about 20 minutes:
+This causes ten kinds of failures and checks that the right alerts fire and go away. It takes about 25 minutes:
 
 ```bash
 make monitoring
@@ -202,9 +206,9 @@ Without `make`, run `docker compose down -v` and delete everything inside `runti
 
 ## Limits
 
-- Encrypted, masked or screenshotted data cannot be matched.
+- Edited files are recognised only by their text. Encrypted files, images and scans are followed only while they stay unchanged. [More limits](docs/scope.md#what-it-cannot-recognise).
 - Only prompts sent through the gateway are seen, not the ChatGPT website.
-- CSV, JSON and TXT files up to 10 MB; Indian PAN, Aadhaar and card numbers. More file types are [planned](docs/scope.md#file-types).
+- Personal data: only Indian PAN, Aadhaar and card numbers are detected.
 - No login on the API or the UI.
 
 The full design, more limits and next steps are in [docs/HLD.md](docs/HLD.md).

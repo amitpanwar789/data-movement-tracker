@@ -332,7 +332,7 @@ On 29 December, before I built the new linking design and the monitoring, a sepa
 | AI provider frozen, 500 prompts at once | Each caller waited 60 seconds and then got an error. Blocked prompts were still answered in 2 milliseconds | Same design |
 | Postgres's disk completely full | The processor waited and tried again. Nothing was lost | Same design |
 | Two processors, one of them frozen | The other one took over after about 12 seconds. All 3,000 events were stored once | Same mechanism |
-| A file that never finishes loading | **All processing stopped**, also after a restart | **Still open** |
+| A file that never finishes loading | **All processing stopped**, also after a restart | Fixed on 30 December. Separate workers read the files, a download may take 60 seconds, and reading the text 30 seconds |
 | 20,000 small log files, then a connector restart | It needed almost **6 minutes** before it read a new file | **Still open** |
 | Very large prompts in the Activity list | One page was 149 MB, and the processor **ran out of memory** | **Still open** |
 | 200 prompts at the same time | **32% failed** | Fixed, see section 6 |
@@ -346,6 +346,14 @@ On 29 December, before I built the new linking design and the monitoring, a sepa
 | A container with 2 GB, final settings (Java may use half) | All 8 files in 122 seconds, no crash |
 
 This is why the README now says to give Docker at least 4 GB.
+
+**Malicious files (added on 30 December).** Files come from anybody, so I uploaded ten that are made to do harm, all at once: a few kilobytes that unpack to 300 MB, a text that would keep a program busy for hours, signs that become 18 times longer when they are cleaned, twelve zip files inside each other, and more. Behind them came 50 ordinary files.
+
+- All 50 ordinary files were read and had their alerts after **11 seconds**.
+- The slow files were stopped after 30 seconds each, tried three times, and then only their hash was used.
+- The processor did not crash, and used 0.4 GB afterwards.
+
+**Update, 30 December:** files are now read in separate processes, and their content is compared. I repeated the test with 8 files of 9 to 45 MB in a container with 2 GB. All were read in 62 seconds, with at most 1.75 GB and no crash.
 
 ---
 
@@ -516,7 +524,7 @@ This was the hardest test. **Two processors got 1,500 events per second for 4 mi
 | Far too many linking notes in an overload | Section 7, first attempt | **6.6 million** notes | At most one waiting note for each item |
 | The gateway fails under load | Load test 6 | More than 10% failed | 0 failed |
 | A stopped Kafka raised no reliable alert | Scenario 8, first attempt, and a review | No alert in 5 minutes | Alert after 61 seconds |
-| Nobody could see that work had stopped | First review | Health check said "UP" in 4 stuck situations | 16 alerts and a dashboard |
+| Nobody could see that work had stopped | First review | Health check said "UP" in 4 stuck situations | 17 alerts and a dashboard |
 
 **How I know that the fixes did not break the links:** I let the original version and the new version process the same 21,000 random events. While the new version worked, two processors ran and I killed one of them. All **5,188 links** and all 719 deleted file versions were identical.
 
@@ -530,11 +538,10 @@ This was the hardest test. **Two processors got 1,500 events per second for 4 mi
 
 **Known weaknesses**
 
-- **A file that never finishes loading** can stop the processing. This must be fixed before we use real S3.
 - **Open UI pages** slow down the processing when there is much data, and very large prompts can make the processor run out of memory.
 - **After a restart, the connector sends everything again.** This does no harm, but with many files it takes minutes.
 - **Prompt records have no second copy.** If Kafka loses them, they are gone.
-- **Files we cannot scan** (`.xlsx`, `.gz`, more than 10 MB) raise no alert, even in a public bucket.
+- **Files whose text we cannot read** (images, scans, files with a password, more than 50 MB) raise no alert, even in a public bucket.
 - **Alerts are only shown on a page.** Nobody gets an e-mail or a message.
 
 **Not tested**
@@ -543,7 +550,7 @@ This was the hardest test. **Two processors got 1,500 events per second for 4 mi
 - More than one Kafka or Postgres server. Today there is one of each. If its disk breaks, the data is lost.
 - A power failure of the whole machine, or a broken network between the services.
 - Load over hours or days. The longest load test took about 13 minutes, including the time to catch up.
-- **ProcessingTooSlow has never fired in a real run.** I tested it only with made-up numbers. The other 15 alerts have all fired for a real failure.
+- **ProcessingTooSlow has never fired in a real run.** I tested it only with made-up numbers. The other 16 alerts have all fired for a real failure.
 
 ---
 

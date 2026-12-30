@@ -12,12 +12,12 @@ Track sensitive data as it moves through AWS S3 and into AI prompts, and explain
 
 We never see Y's laptop. We see the download, then compare what comes back with what Y downloaded.
 
-The project now concentrates on lineage for files in S3. [scope.md](scope.md) sets that boundary, with the planned file types. The lists below describe the first version.
+The project now concentrates on lineage for files in S3. [scope.md](scope.md) sets that boundary, and explains how the content of two files is compared. The lists below describe the first version.
 
 ### In scope of the first version
 - S3 upload, download, copy and delete events, taken from CloudTrail records
 - AI gateway that allows, redacts or blocks prompts
-- Detection of Indian PAN, Aadhaar and card numbers in CSV, JSON and TXT files up to 10 MB
+- Detection of Indian PAN, Aadhaar and card numbers in CSV, JSON and TXT files (now in every file whose text can be read)
 - Lineage for direct copies, identical re-uploads and modified re-uploads
 - Two policies: PANs in a prompt, and a sensitive file in a public bucket
 - REST API to read events, artifacts, lineage and alerts
@@ -50,7 +50,7 @@ User (gateway key) ---> | 2. ai-gateway      |--+   +---------+   |    Boot     
 |---|---|---|
 | **s3-connector** (Go) | Reads CloudTrail records, converts them to the common event, publishes to Kafka | Read file content, detect PII, touch Postgres |
 | **ai-gateway** (Go) | Identifies the user, scans the prompt, applies policy, publishes an event, forwards the request | Compute lineage, touch Postgres, call the processor |
-| **processor** (Java) | Stores events, fetches and scans files, stores fingerprints, builds lineage, applies S3 policies, raises alerts, serves the API | Call the AI provider |
+| **processor** (Java) | Stores events, fetches and reads files, stores codes of their content, builds lineage, applies S3 policies, raises alerts, serves the API | Call the AI provider |
 | **fake-ai** (Go, tiny) | Returns a fixed chat reply for local tests | Anything else |
 | **frontend** (React) | Shows alerts, activity, files and lineage; the Playground runs demo scenarios | Hold any logic that decides lineage or alerts |
 | **simulator** (Go, demo only) | Stands in for AWS: writes generated files and CloudTrail logs | Talk to Kafka, Postgres or the processor |
@@ -64,9 +64,10 @@ The processor is one deployable service with separate packages: `ingest`, `scan`
 ### 3.1 S3 file
 1. The connector reads a CloudTrail record and publishes an event.
 2. The processor stores the event. If the event ID already exists, it stops.
-3. For an upload or copy, it creates an artifact, fetches that exact file version and scans it.
-4. It stores finding counts and fingerprints, never raw values.
-5. It evaluates S3 policies and leaves a note. A linking worker then updates lineage (section 7.4).
+3. For an upload or copy, it creates an artifact with the status `PENDING`. The event is now safe, and the next one can be stored.
+4. A scan worker fetches that exact file version, calculates its hash, and takes out its text and tables (section 8).
+5. It stores finding counts, fingerprints and content codes, never raw values or text. In the same transaction it evaluates S3 policies and leaves a note.
+6. A linking worker then updates lineage (section 7.4).
 
 For a download, it stores a read record and leaves a note. For a delete, it marks the current artifact as deleted but keeps its history and fingerprints.
 
@@ -168,6 +169,8 @@ fingerprint = lowercase_hex( HMAC-SHA256( key = FINGERPRINT_KEY, message = data_
 
 A plain hash is not enough: these values have few combinations and could be guessed. The gateway and processor share `FINGERPRINT_KEY` through environment variables.
 
+The content of files uses other codes, with a key of its own (`CONTENT_KEY`) that only the processor has. [scope.md](scope.md#how-content-is-compared) explains them.
+
 Test vectors, using the key `poc-test-key`:
 
 | Type | Value | Fingerprint |
@@ -255,11 +258,18 @@ CREATE TABLE artifacts (
   copy_source_bucket  TEXT,
   copy_source_key     TEXT,
   copy_source_version TEXT,
-  sha256              TEXT,
-  scan_status         TEXT NOT NULL CHECK (scan_status IN ('SCANNED', 'SKIPPED', 'FAILED')),
+  sha256              TEXT, -- of the whole file; empty for a prompt, an empty file, and until the file was read
+  media_type          TEXT, -- found from the content
+  scan_status         TEXT NOT NULL CHECK (scan_status IN ('PENDING', 'SCANNED', 'HASH_ONLY', 'FAILED')),
+  scan_reason         TEXT, -- why the text is not known, for HASH_ONLY
+  scan_attempts       INT NOT NULL DEFAULT 0,
+  failed_fetches      INT NOT NULL DEFAULT 0, -- of these attempts, those where the download failed
+  -- The scan workers' list of work. Empty when the file is done.
+  next_scan_at        TIMESTAMPTZ,
   deleted_at          TIMESTAMPTZ,
   UNIQUE (bucket, object_key, version_id)
 );
+CREATE INDEX artifacts_next_scan ON artifacts ((scan_status = 'FAILED'), next_scan_at) WHERE next_scan_at IS NOT NULL;
 CREATE INDEX artifacts_person_time ON artifacts (person_id, created_at);
 CREATE INDEX artifacts_copy_source ON artifacts (copy_source_bucket, copy_source_key);
 
@@ -278,6 +288,17 @@ CREATE TABLE fingerprints (
 );
 CREATE INDEX fingerprints_value ON fingerprints (fingerprint);
 
+-- The content of a file as sorted 8-byte codes in one row, because one row per code would make large files very slow.
+-- Only codes made with the same key can be compared.
+CREATE TABLE content_codes (
+  artifact_id UUID NOT NULL REFERENCES artifacts(id),
+  kind        TEXT NOT NULL CHECK (kind IN ('TEXT', 'TABLE')),
+  key_id      TEXT NOT NULL,
+  divisor     INT NOT NULL, -- large files keep only the codes that are multiples of this
+  codes       BYTEA NOT NULL,
+  PRIMARY KEY (artifact_id, kind, key_id)
+);
+
 -- Stores the location, not an artifact ID, because the upload may arrive later.
 CREATE TABLE object_reads (
   event_id   TEXT PRIMARY KEY REFERENCES events(event_id),
@@ -294,8 +315,8 @@ CREATE INDEX object_reads_object ON object_reads (bucket, object_key);
 CREATE TABLE lineage_edges (
   child_id   UUID PRIMARY KEY REFERENCES artifacts(id),
   parent_id  UUID NOT NULL REFERENCES artifacts(id),
-  method     TEXT NOT NULL CHECK (method IN ('DIRECT_COPY', 'SAME_CONTENT', 'PII_OVERLAP')),
-  confidence TEXT NOT NULL CHECK (confidence IN ('CERTAIN', 'HIGH', 'PROBABLE')),
+  method     TEXT NOT NULL CHECK (method IN ('DIRECT_COPY', 'SAME_CONTENT', 'SIMILAR_CONTENT', 'PII_OVERLAP')),
+  confidence TEXT NOT NULL CHECK (confidence IN ('CERTAIN', 'HIGH', 'PROBABLE', 'POSSIBLE')),
   evidence   JSONB NOT NULL,
   CHECK (child_id <> parent_id)
 );
@@ -442,7 +463,7 @@ public interface LineageService {
 }
 ```
 
-Events are **saved first and linked afterwards**. Saving an event also leaves a note in the table `link_todo`. Linking workers handle the notes, normally well under a second later.
+Events are **saved first, then read, then linked**. Saving an upload leaves work for the scan workers. When a file was read, or a download or prompt was saved, a note goes into the table `link_todo`. Linking workers handle the notes, normally well under a second later.
 
 ### 7.1 Finding a file version
 If a version ID is known, use it. Otherwise use the newest version of that bucket and key with `created_at <= occurred_at` of the read or copy. If none exists yet, make no link; a later event will trigger another attempt.
@@ -450,31 +471,32 @@ If a version ID is known, use it. Otherwise use the newest version of that bucke
 ### 7.2 Choosing the parent
 **Direct copy:** if the child has a copy source, link to it as `DIRECT_COPY`, `CERTAIN`. Do not try the other methods.
 
-**Otherwise**, gather candidates: scanned artifacts this person read in the 24 hours before the child was created. The parent must have been created before the child. Then:
+**Otherwise**, gather candidates: files this person read in the 24 hours before the child was created. The parent must have been created before the child. Then compare each one with the child:
 
-1. Same SHA-256: `SAME_CONTENT`, `HIGH`.
-2. Otherwise compare fingerprints:
+| Strength | Condition | Link |
+|---|---|---|
+| 1 | Same SHA-256 | `SAME_CONTENT`, `HIGH` |
+| 2 | The same content, and not much more | `SIMILAR_CONTENT`, `HIGH` |
+| 3 | Most of the content | `SIMILAR_CONTENT`, `PROBABLE` |
+| 4 | At least 10 shared PAN, Aadhaar or card numbers, and at least half of those in the child | `PII_OVERLAP`, `PROBABLE` |
+| 5 | Some of the content | `SIMILAR_CONTENT`, `POSSIBLE` |
 
-```
-shared      = number of fingerprints in both parent and child
-containment = shared / number of fingerprints in the child
-link if shared >= 10 and containment >= 0.5   ->   PII_OVERLAP, PROBABLE
-```
+[scope.md](scope.md#how-content-is-compared) defines "the same", "most" and "some". For prompts only row 4 applies, because the gateway passes on nothing but fingerprints.
 
-If several candidates match, prefer same content, then higher containment, then the most recent read. Keep both thresholds configurable.
+The strongest match wins. Within the same strength: the larger share of the child, then the larger share of the parent, then the most recent read.
 
-**Example:** the parent has 500 PANs and the child has 300, of which 290 are shared. Containment is 290 / 300 = 97%, so they are linked.
+The codes of two files are compared in Java (`Overlap.java`), by walking through both sorted lists once. Only a few candidates are in memory at a time, because a busy account can have read thousands of files.
 
 ### 7.3 Evidence
-Store why the link was made: read event ID, read time, shared count, child count and containment.
+Store why the link was made: the read event and its time, what was compared (text, table or personal data), the counts, and the shares.
 
 ### 7.4 Notes and linking workers
 Recalculating a child replaces its existing edge, so repeating it is safe.
 
 | Note | Left when | Recalculate |
 |---|---|---|
-| `ARTIFACT_CREATED` | A file version or prompt is stored, or its late scan succeeds | That artifact. For a file, also the copies of exactly this version, and what people created within 24 hours after they read exactly this version |
-| `FILE_READ` | A download is stored | What this person created within 24 hours after it, if it has something in common with the file that was read |
+| `ARTIFACT_CREATED` | A file was read, or that failed, or a prompt is stored | That artifact. For a file, also the copies of exactly this version, and what people created within 24 hours after they read exactly this version |
+| `FILE_READ` | A download is stored | What this person created within 24 hours after it, if the file that was read alone would be enough for a link |
 
 A worker (`Linker.java`) handles one note in **one transaction**:
 
@@ -489,15 +511,14 @@ So a transaction never links more than one item. This matters for a busy account
 
 **Why a crash is harmless.** A note disappears only together with the new link, or with the notes that replace it. After a crash both are undone, and the note is handled again. A note that fails is postponed by 1 second, then 2, 4 and so on, up to 5 minutes, so it never blocks the others and is never given up.
 
-The lineage answer has a field `pending`. It is true while a note waits for one of the shown items, or a download by the same person has not been looked at yet. The UI then says "Looking for the source" instead of "No source is known".
+The lineage answer has a field `pending`. It is true while one of the shown files, or a file that this person downloaded, is not read yet, while a note waits for one of the shown items, or a download by the same person has not been looked at yet. The UI then says "Looking for the source" instead of "No source is known".
 
 ### 7.5 Reading the graph
 Use a recursive SQL query upwards and downwards from the artifact, with a depth limit of 20.
 
 ### 7.6 Known limits
-- Encrypted, masked or screenshotted data cannot be matched.
-- Modified files with fewer than 10 shared values are not linked.
-- A file merged from two sources shows only one parent.
+- [What the comparison of content cannot recognise](scope.md#what-it-cannot-recognise)
+- A file made from two sources shows only one parent.
 - A person who gets the file outside S3, such as by email, has no read record and is not linked.
 - Files uploaded before tracking started are unknown.
 - Values split across two prompt messages or two text parts of one message, joined to other text by an underscore, or written with unusual separators are not detected.
@@ -508,10 +529,14 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 ## 8. Processor details
 
 - **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
-- **Skip** files over 10 MB or with an extension other than `.csv`, `.json` or `.txt`; set `scan_status` to `SKIPPED`.
+- **Scan workers** (`ScanQueue.java`) take the next file with `FOR UPDATE SKIP LOCKED`, and read it without an open transaction. A worker claims a file for 30 seconds and keeps extending that, so after a crash another worker takes over soon. Files that failed before come last.
+- **Reading a file:** `FileScanner` downloads it to a temporary file and calculates the hash on the way, however large it is. Up to 50 MB go to a **reader process** (`ReaderProcess`, one for each worker), a second Java process that runs Tika. Not only reading but also cleaning the text happens there, because both can take for ever for a malicious file. The process is stopped after 30 seconds and has 512 MB of its own. It gets no environment variables, so no password or key. It runs as the same user, though: this protects against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
+- **Three attempts:** a file that was too slow, or whose reader or service died, is tried again, because a busy machine or a restart can be the reason. After three times, only its hash is used. A failed download does not count.
+- **Temporary files** are in one folder, which is emptied at the next start in case of a crash
+- **Files whose text cannot be read** get the status `HASH_ONLY` with a reason. They are still linked while they stay unchanged.
 - **Confirming to Kafka** happens after every 10 events. After a crash, up to 10 are delivered again, which changes nothing.
-- **Settings:** `KAFKA_CONSUMERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (`DB_POOL_SIZE`, 20) must be larger than both together.
-- **Failed fetch or scan:** save the artifact as `FAILED`, continue, and scan again later (section 12).
+- **Settings:** `KAFKA_CONSUMERS`, `SCAN_WORKERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (`DB_POOL_SIZE`, 20) must be larger than all of them together.
+- **Failed fetch:** set the status to `FAILED`, and try again later (section 12).
 - **Unreadable Kafka message:** move it to the dead-letter topic, log its offset without its content, and continue.
 - **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
 
@@ -561,7 +586,9 @@ These are the end-to-end tests. They live in `e2e/`.
 |---|---|---|
 | 1 | X uploads a file with 500 PANs; Rahul copies it to `team-data`, then to `public-site` | Three-node chain, both links `CERTAIN`; critical alert |
 | 2 | Y reads the file and uploads it unchanged under a new name | `SAME_CONTENT`, `HIGH` |
-| 3 | Y reads the file, then uploads 300 PANs, 290 of them from it | `PII_OVERLAP`, `PROBABLE`, containment about 0.97 |
+| 3 | Y reads the file, then uploads 300 PANs, 290 of them from it | `SIMILAR_CONTENT`, `PROBABLE`, about 97% of the new file is known |
+| 3b | Y reads a Word file, table or presentation, and uploads it edited, in another format, or inside a zip | `SIMILAR_CONTENT`, `HIGH` or `PROBABLE`; no link for unrelated files |
+| 3c | Y reads a recording, a scanned PDF or a locked PDF, and uploads it unchanged | `SAME_CONTENT`, `HIGH`; the reason why its text is not known |
 | 4 | **Y reads the file, then submits 40 of its PANs in a prompt** | 403; nothing reaches fake-ai; alert shows the link to the file |
 | 5 | Same as 4, but the read event arrives **after** the prompt event | Same final result as 4 |
 | 6 | Y reads the file, then uploads a file with 300 unrelated PANs | No link |
@@ -582,12 +609,14 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 | A message is invalid | It goes to `activity.v1.dlq` at once. |
 | A message fails for another reason that is not an outage | It is tried 4 times, then goes to `activity.v1.dlq`. |
 | The dead-letter topic is unavailable | The message stays on the main topic and is tried again. |
-| A file cannot be fetched | The event is stored with scan status `FAILED`. The scan is retried after 5 seconds, then less and less often, at most hourly, until it works. When it works, the missing alert and links are added. |
+| A file cannot be fetched, or nothing arrives for 60 seconds | The status is `FAILED`. It is tried again after 5 seconds, then less and less often, at most hourly, until it works. When it works, the missing alert and links are added. |
+| A file makes the reader process hang or use too much memory | Only that process is stopped, and the next file gets a new one. The file is still tracked by its hash. |
+| The processor stops while it reads a file | Another worker reads the file again after about 30 seconds. |
 | The Kafka consumer stops for ever | The processor exits, so that Docker starts a new one. |
 
 **Outage or bad message?** This decision matters most. If an outage counted as a bad message, a short database problem would empty the topic into the dead-letter topic. If a bad message counted as an outage, it would block the topic for ever. So only database errors caused by the data itself (SQLState classes 22, 23 and 54) count as the message's fault, and every other database error counts as an outage.
 
-**Working in parallel.** Four threads save events and four workers add links, in every instance of the processor. An earlier version took one global lock for every write. These rules replaced it:
+**Working in parallel.** Four threads save events, four workers read files and four workers add links, in every instance of the processor. An earlier version took one global lock for every write. These rules replaced it:
 
 | What could go wrong | What prevents it |
 |---|---|
@@ -595,15 +624,16 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 | Two workers calculate the link of one item, and the older answer wins | The row lock on that item, taken before the search |
 | An upload and the delete of the same file do not see each other, so `deleted_at` stays empty | A lock per file (`pg_advisory_xact_lock` on bucket and key) for uploads, copies and deletes |
 | The same event is saved twice | The primary key of `events`. The second transaction waits, then stops |
-| Two instances finish the same late scan | The update applies only while the scan status is still `FAILED` |
+| Two workers finish the same scan | The update applies only while the scan status is still `PENDING` or `FAILED` |
 | Two transactions wait for each other for ever | A worker locks only one item, and changes to one file wait for the lock of that file. If it happens anyway, Postgres stops one and it is tried again |
 
 **What this does not cover**
 - Kafka and Postgres each run as one copy on one machine. If its disk is lost, the data is lost. In production, use three Kafka brokers (`min.insync.replicas=2`; producers already wait for all replicas) and a replicated Postgres.
 - Kafka keeps events for 7 days, so the processor must not be down for longer.
 - If Postgres accepts a query and then never answers, the processor waits 5 minutes before it retries.
-- While Postgres is down, later events wait. While a very large file is scanned (about 40 seconds for 900,000 PANs), later events in the same partition wait.
-- Four files like that at the same moment need about 1 GB of Java heap. With 700 MB the processor crashed again and again. It may use half of the memory that Docker has, so give Docker at least 4 GB.
+- While Postgres is down, later events wait.
+- After an upgrade to this version, all stored files are read again before new ones. Until that is done, alerts for new files are late.
+- Very large files need memory. Eight files of 9 to 45 MB, two of them with 880,000 PANs, were read four at a time in a container with 2 GB: it took 62 seconds and at most 1.75 GB. With less memory, set `SCAN_WORKERS` lower.
 - An older version of the processor leaves no notes. Never run it next to this one; stop it first, as Docker Compose does.
 - During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. The dashboard shows how many notes wait, and the oldest one's age.
 - After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
@@ -613,10 +643,11 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 
 First the order of work in [scope.md](scope.md#order-of-work). These wait until it is complete:
 
-1. Smaller list answers, so that opening a page cannot slow down the processing
-2. Bulk-download policy, and detecting when a bucket becomes public
-3. Multipart uploads, multiple parents and streaming AI responses
-4. Kubernetes
+1. Read stored files again after a change of the content key
+2. Smaller list answers, so that opening a page cannot slow down the processing
+3. Bulk-download policy, and detecting when a bucket becomes public
+4. Multipart uploads, multiple parents and streaming AI responses
+5. Kubernetes
 
 ## 14. AWS setup for M4
 
@@ -661,7 +692,7 @@ kafka-exporter --------------+         +-------> Grafana dashboard
 
 | Service | Reports |
 |---|---|
-| processor | Events saved and the time until they were, scans, linking notes, database connections, threads, memory, API times |
+| processor | Events saved and the time until they were, files read and files that wait, linking notes, database connections, threads, memory, API times |
 | ai-gateway | Every request with exactly one outcome, the time for recording and for the AI provider |
 | s3-connector | Records and files by result, and files that wait |
 | kafka-exporter | The queue length and the processor's position in each partition |
@@ -702,7 +733,7 @@ To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up 
 |---|---|---|---|
 | Many small files | Postgres, writing to disk | Every event is one transaction, and each commit waits for the disk | **Save 50 events in one transaction: 1,217 per second in a prototype, instead of about 790** |
 | Files with many values | Postgres, storing fingerprints | 1,000 values take 144 ms, nearly all of the time | Store them as 32 bytes instead of 64 characters, and in larger groups |
-| Slow or few processors | Processor CPU | Scanning and hashing | More processors |
+| Files with much text, slow or few processors | Processor CPU | Taking out the text and hashing its pieces | More processors, or more scan workers on a machine with more cores |
 | Most events concern one file or one person | One partition, so one thread | The Kafka key is the file or the person | **Spread events evenly, because their order does not matter: in a prototype, the prompts of one account went from 641 to 927 per second, and one busy file from 297 to 400** |
 | Events arrive faster than links are made | Linking, searching for the source | The later a note is handled, the more items it affects | It catches up by itself. Fewer values to compare for very active people |
 | Many open UI pages and a large database | Postgres, list queries | With 1 million events a page takes 1 to 3 seconds, every 2 seconds. With 12 open pages, saving an event took 7.7 seconds instead of 0.5 | Smaller lists, better indexes, a separate connection pool or a read replica |
@@ -717,6 +748,15 @@ To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up 
 | Linking notes during the overload | 6.6 million, 46 for each item | At most one waiting for each item |
 | Every event was confirmed to Kafka alone | About 700 events per second | About 790, confirming every 10 events |
 | The gateway opened a new connection for nearly every prompt | At 3,000 per second 10% failed | None fail, and the bundled fake AI's answer takes less than 38 ms for 95% of them |
+
+**What reading files afterwards costs.** Since then, an event is stored before its file is read, and files are compared by their content. Both versions were measured one after the other on the same machine, until every file was read and every link made:
+
+| Files | Before | Now |
+|---|---|---|
+| Tiny, with 4 PANs | 529 events per second | 363 |
+| About one page of text | 419, without comparing the text | 276, with the comparison |
+
+Each upload needs one more transaction, and a second Java process reads the file. In return, a slow or broken file no longer stops the events behind it. Claiming a file does not wait for the disk (`synchronous_commit = off`), because a lost claim only means that the file is read again. Without that, tiny files came to 195 per second instead of 293 on a busier machine. The codes of one page take about 19 KB.
 
 Two ideas brought nothing when measured, and were dropped: confirming to Kafka without waiting for the answer, and letting Postgres delay commits to write several at once.
 

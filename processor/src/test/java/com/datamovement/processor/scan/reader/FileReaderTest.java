@@ -209,6 +209,14 @@ class FileReaderTest {
     }
 
     @Test
+    void understandsXmlThatBeginsLikeHtml() throws Exception {
+        Collected content = readText("<a><r><id>7</id><name>Asha</name></r><r><id>8</id><name>Ravi</name></r></a>");
+        assertThat(content.rows).containsExactly(List.of("7", "asha"), List.of("8", "ravi"));
+        assertThat(readText("<table><tr><td>Name<td>City<tr><td>Asha<td>Pune</table>").rows).as("really HTML").containsExactly(List.of("asha", "pune"));
+        assertThat(readText("<html><body><p>" + "word ".repeat(1_800_000) + "</p></body></html>").clean()).as("9 MB").hasSize(4 * 1_800_000);
+    }
+
+    @Test
     void ordinaryTextIsNotATable() throws Exception {
         assertThat(readText("Dear Asha,\n\nthe meeting, as discussed, is on Monday, not on Friday.\nBest,\nRavi\n").rows).isEmpty();
         assertThat(readText("[INFO] started\n[WARN] slow, very slow\n[INFO] done\n").rows).isEmpty();

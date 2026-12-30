@@ -13,5 +13,5 @@ RUN useradd --system --no-create-home app
 USER app
 COPY --from=build /app /app
 EXPOSE 8080
-# Java would use only a quarter of the memory. The rest is for the reader processes.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]
+# Java would use only a quarter of the memory. More than this would leave too little for the four reader processes.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=40", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]

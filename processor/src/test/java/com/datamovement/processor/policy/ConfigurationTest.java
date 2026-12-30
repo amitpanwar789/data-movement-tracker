@@ -164,7 +164,7 @@ class ConfigurationTest {
         startup.withPropertyValues(KEYS).run(context -> {
             TrackerProperties properties = context.getBean(TrackerProperties.class);
             assertThat(properties.lineage()).isEqualTo(new TrackerProperties.Lineage(24, 10, 0.5));
-            assertThat(properties.scan()).isEqualTo(new TrackerProperties.Scan(4, 5, 60, 30, 512));
+            assertThat(properties.scan()).isEqualTo(new TrackerProperties.Scan(4, 5, 60, 30, 256));
             assertThat(properties.kafkaTopic()).isEqualTo("activity.v1");
             assertThat(properties.configDir()).isEqualTo("../config");
             assertThat(properties.toString()).doesNotContain("Key").doesNotContain(TestData.CONTENT_KEY);

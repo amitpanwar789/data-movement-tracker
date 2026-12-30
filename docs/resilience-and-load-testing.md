@@ -353,7 +353,7 @@ This is why the README now says to give Docker at least 4 GB.
 - The slow files were stopped after 30 seconds each, tried three times, and then only their hash was used.
 - The processor did not crash, and used 0.4 GB afterwards.
 
-**Update, 30 December:** files are now read in separate processes, and their content is compared. I repeated the test with 8 files of 9 to 45 MB in a container with 2 GB. All were read in 62 seconds, with at most 1.75 GB and no crash.
+**Update, 30 December:** files are now read in separate processes, and their content is compared. I repeated the test with 8 files of 9 to 45 MB. In a container with 2 GB, all were read in about 75 seconds, with at most 1.8 GB and no crash. With 1.5 GB, the processor crashed once, continued by itself, and still read all of them.
 
 ---
 

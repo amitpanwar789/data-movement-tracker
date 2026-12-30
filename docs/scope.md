@@ -132,7 +132,7 @@ Without the key, the numbers say nothing about the text. **With the key and the 
 
 Files come from anybody, and a broken or malicious one can use up all memory or never finish.
 
-- Text is taken out and cleaned in **separate processes**, which are stopped after 30 seconds and may use 512 MB each. They get no passwords and no keys.
+- Text is taken out and cleaned in **separate processes**, which are stopped after 30 seconds and may use 256 MB each. They get no passwords and no keys.
 - If a file is too slow, or its process dies, it is tried again, at most three times. After that, only its hash is used.
 - An event is stored first, and its file is read afterwards by other threads, outside any database transaction. So a slow file never stops the events behind it.
 - Limits: 50 MB for a file, 10 million characters of text, 200 MB unpacked from one archive. A larger file still gets its hash.

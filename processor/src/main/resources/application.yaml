@@ -78,7 +78,7 @@ tracker:
     retry-seconds: ${SCAN_RETRY_SECONDS:5}
     fetch-seconds: ${SCAN_FETCH_SECONDS:60}
     read-seconds: ${SCAN_READ_SECONDS:30}
-    memory-mb: ${SCAN_MEMORY_MB:512}
+    memory-mb: ${SCAN_MEMORY_MB:256}
   lineage:
     window-hours: ${LINEAGE_WINDOW_HOURS:24}
     min-shared: ${LINEAGE_MIN_SHARED:10}

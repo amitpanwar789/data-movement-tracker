@@ -85,11 +85,12 @@ services:
       OBJECTS_DIR: /objects
       KAFKA_CONSUMERS: ${KAFKA_CONSUMERS:-4}
       SCAN_WORKERS: ${SCAN_WORKERS:-4}
+      SCAN_MEMORY_MB: ${SCAN_MEMORY_MB:-256}
       LINK_WORKERS: ${LINK_WORKERS:-4}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # JSON, like the other services
-    # Java takes half of this for its data. 0 means no limit, so half of all the memory that Docker has. Each scan
-    # worker has a second Java process that reads the files, with up to 512 MB of its own (SCAN_MEMORY_MB).
+    # Java takes 40% of this for its data. 0 means no limit, so 40% of all the memory that Docker has. Each scan
+    # worker has a second Java process that reads the files, with up to 256 MB of its own (SCAN_MEMORY_MB).
     mem_limit: ${PROCESSOR_MEMORY:-0}
     volumes: ["./config:/config:ro", "./runtime/objects:/objects:ro"]
     depends_on:

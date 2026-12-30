@@ -530,7 +530,7 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 
 - **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
 - **Scan workers** (`ScanQueue.java`) take the next file with `FOR UPDATE SKIP LOCKED`, and read it without an open transaction. A worker claims a file for 30 seconds and keeps extending that, so after a crash another worker takes over soon. Files that failed before come last.
-- **Reading a file:** `FileScanner` downloads it to a temporary file and calculates the hash on the way, however large it is. Up to 50 MB go to a **reader process** (`ReaderProcess`, one for each worker), a second Java process that runs Tika. Not only reading but also cleaning the text happens there, because both can take for ever for a malicious file. The process is stopped after 30 seconds and has 512 MB of its own. It gets no environment variables, so no password or key. It runs as the same user, though: this protects against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
+- **Reading a file:** `FileScanner` downloads it to a temporary file and calculates the hash on the way, however large it is. Up to 50 MB go to a **reader process** (`ReaderProcess`, one for each worker), a second Java process that runs Tika. Not only reading but also cleaning the text happens there, because both can take for ever for a malicious file. The process is stopped after 30 seconds and has 256 MB of its own. It gets no environment variables, so no password or key. It runs as the same user, though: this protects against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
 - **Three attempts:** a file that was too slow, or whose reader or service died, is tried again, because a busy machine or a restart can be the reason. After three times, only its hash is used. A failed download does not count.
 - **Temporary files** are in one folder, which is emptied at the next start in case of a crash
 - **Files whose text cannot be read** get the status `HASH_ONLY` with a reason. They are still linked while they stay unchanged.
@@ -633,7 +633,7 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 - If Postgres accepts a query and then never answers, the processor waits 5 minutes before it retries.
 - While Postgres is down, later events wait.
 - After an upgrade to this version, all stored files are read again before new ones. Until that is done, alerts for new files are late.
-- Very large files need memory. Eight files of 9 to 45 MB, two of them with 880,000 PANs, were read four at a time in a container with 2 GB: it took 62 seconds and at most 1.75 GB. With less memory, set `SCAN_WORKERS` lower.
+- Very large files need memory. Eight files of 9 to 45 MB, two of them with 880,000 PANs, were read four at a time in a container with 2 GB: it took about 75 seconds and at most 1.8 GB. With 1.5 GB, the processor crashed once and then went on by itself. With less than 2 GB, set `SCAN_WORKERS` lower.
 - An older version of the processor leaves no notes. Never run it next to this one; stop it first, as Docker Compose does.
 - During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. The dashboard shows how many notes wait, and the oldest one's age.
 - After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
@@ -723,7 +723,7 @@ Measured before the improvements at the end of this section.
 | 1, 2, 3 processors with half a core each | 146, 299, 428 | Processors scale almost perfectly while the CPU is the limit |
 | Postgres with 0.5, 1, 2 cores | 207, 467, 637 | A small Postgres limits everything, however many processors there are |
 
-To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up -d --scale processor=3`. Each processor has 4 threads, so there should be 4 partitions for each. Without `PROCESSOR_MEMORY`, each may use half of Docker's memory. Postgres allows 100 connections and each processor opens 20, so for more than 4 processors lower `DB_POOL_SIZE`.
+To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up -d --scale processor=3`. Each processor has 4 threads, so there should be 4 partitions for each. Without `PROCESSOR_MEMORY`, each may use 40% of Docker's memory, and more for its reader processes. Postgres allows 100 connections and each processor opens 20, so for more than 4 processors lower `DB_POOL_SIZE`.
 
 **Overload with failures:** two processors got 1,500 events per second for 4 minutes, about 1.5 times what they could do. In between, one of them and then Postgres were killed. All 360,000 events were stored, none became a dead letter, and the queue was empty 142 seconds after the load ended. The last link came 6 minutes later.
 
@@ -753,10 +753,10 @@ To run several processors: `PARTITIONS=12 PROCESSOR_MEMORY=2g docker compose up 
 
 | Files | Before | Now |
 |---|---|---|
-| Tiny, with 4 PANs | 529 events per second | 363 |
-| About one page of text | 419, without comparing the text | 276, with the comparison |
+| Tiny, with 4 PANs | 436 events per second | 292 |
+| About one page of text | 455, without comparing the text | 235, with the comparison |
 
-Each upload needs one more transaction, and a second Java process reads the file. In return, a slow or broken file no longer stops the events behind it. Claiming a file does not wait for the disk (`synchronous_commit = off`), because a lost claim only means that the file is read again. Without that, tiny files came to 195 per second instead of 293 on a busier machine. The codes of one page take about 19 KB.
+The results differ by up to a fifth from one run to the next. Each upload needs one more transaction, and a second Java process reads the file. In return, a slow or broken file no longer stops the events behind it. Claiming a file does not wait for the disk (`synchronous_commit = off`), because a lost claim only means that the file is read again. Without that, tiny files came to 195 per second instead of 293 on a busier machine. The codes of one page take about 19 KB.
 
 Two ideas brought nothing when measured, and were dropped: confirming to Kafka without waiting for the answer, and letting Postgres delay commits to write several at once.
 

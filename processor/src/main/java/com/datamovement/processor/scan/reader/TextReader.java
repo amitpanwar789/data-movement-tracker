@@ -48,6 +48,7 @@ final class TextReader {
             + "|vnd\\.openxmlformats-officedocument\\..*"
             + "|vnd\\.oasis\\.opendocument\\.(text|spreadsheet|presentation)\\b.*)");
     private static final Set<String> HTML = Set.of("text/html", "application/xhtml+xml");
+    private static final Pattern HTML_PAGE = Pattern.compile("<(!doctype html|html|head|body)\\b", Pattern.CASE_INSENSITIVE);
     private static final Set<String> ARCHIVES = Set.of("application/zip", "application/gzip", "application/x-gtar", "application/x-tar");
     private static final String UNKNOWN = "application/octet-stream";
 
@@ -97,9 +98,13 @@ final class TextReader {
                 // Attributes and comments are not part of the text, but can hold personal data.
                 byte[] bytes = in.readNBytes(MAX_TEXT_BYTES);
                 String source = decode(bytes);
-                part.raw(source == null ? guess(bytes) : source);
-                try (TikaInputStream again = TikaInputStream.get(bytes)) {
-                    parse(again, part, depth);
+                source = source == null ? guess(bytes) : source;
+                part.raw(source);
+                // Data in XML can begin like HTML, for example with <a>.
+                if (HTML_PAGE.matcher(source).find() || !readXml(source, part)) {
+                    try (TikaInputStream again = TikaInputStream.get(bytes)) {
+                        parse(again, part, depth);
+                    }
                 }
             } else if (DOCUMENT.matcher(type).matches() || ARCHIVES.contains(type)) {
                 parse(in, part, depth);
@@ -183,7 +188,8 @@ final class TextReader {
 
             @Override
             public void raw(String piece) {
-                check(rawChars += piece.length());
+                // Twice as much, because an HTML file comes as it is written, and as it is seen.
+                check((rawChars += piece.length()) / 2);
                 hasText = hasText || piece.codePoints().anyMatch(Character::isLetterOrDigit);
                 sink.raw(piece);
             }

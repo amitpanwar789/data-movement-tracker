@@ -41,7 +41,10 @@ jobs:
     strategy: { fail-fast: false, matrix: { suite: [test_e2e, test_failures, test_monitoring] } }
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up -d --build --wait --wait-timeout 300
+      # Maven Central sometimes answers "too many requests", because many builds share one address.
+      - name: Build the images, with up to 3 more attempts
+        run: for pause in 30 60 120 0; do docker compose build && exit 0; sleep $pause; done; exit 1
+      - run: docker compose up -d --wait --wait-timeout 300
       - run: python3 e2e/${{ matrix.suite }}.py
       - if: failure()
         run: docker compose logs --no-color
@@ -53,7 +56,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci && npx playwright install --with-deps chromium
-      - run: docker compose up -d --build --wait --wait-timeout 300
+      # Maven Central sometimes answers "too many requests", because many builds share one address.
+      - name: Build the images, with up to 3 more attempts
+        run: for pause in 30 60 120 0; do docker compose build && exit 0; sleep $pause; done; exit 1
+      - run: docker compose up -d --wait --wait-timeout 300
       - run: npm run e2e
       - if: failure()
         run: docker compose logs --no-color

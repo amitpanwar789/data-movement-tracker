@@ -388,7 +388,7 @@ class LinkWorkersIT extends IntegrationTest {
             switch (random.nextInt(10)) {
                 case 0, 1, 2 -> {
                     events.add(upload(id, person, minute, file, "v" + i, values));
-                    if (random.nextInt(5) == 0) {
+                    if (random.nextInt(5) == 0 || late.isEmpty()) { // at least one in every round
                         removeFile(file, "v" + i);
                         late.add(new LateFile(file, "v" + i, values));
                     }

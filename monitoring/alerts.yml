@@ -100,13 +100,21 @@ groups:
           summary: "The oldest linking note has waited {{ $value | humanizeDuration }}. Alerts may not show their source yet"
           action: "Look for 'Linking for event ... failed': docker compose logs processor"
 
+      - alert: ScanningBehind
+        expr: max(tracker_scans_oldest_seconds) > 120
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The oldest new file has waited {{ $value | humanizeDuration }} to be read. Alerts and links for new files are late"
+          action: "Give the processor more scan workers (SCAN_WORKERS), or run more processors"
+
       - alert: FilesCannotBeScanned
         expr: max(tracker_failed_scans_waiting) > 0
         for: 2m
         labels: { severity: warning }
         annotations:
-          summary: "{{ $value }} files could not be fetched, so sensitive data in them is not known"
-          action: "Look for 'Could not fetch the file': docker compose logs processor"
+          summary: "{{ $value }} files could not be fetched or read, so sensitive data in them is not known"
+          action: "Look for 'Could not fetch' or 'Could not read': docker compose logs processor"
 
       # It fails when Kafka is down, or when it cannot read the inbox. Then it does not even know what waits.
       - alert: ConnectorStuck

@@ -48,9 +48,13 @@ func newStore(inbox, objects string) *store {
 }
 
 func (s *store) upload(person string, target object, count int) (step, error) {
+	return s.uploadContent(person, target, toCSV(addPANs(nil, count)))
+}
+
+func (s *store) uploadContent(person string, target object, content []byte) (step, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.put("PutObject", person, target, toCSV(addPANs(nil, count)), nil)
+	return s.put("PutObject", person, target, content, nil)
 }
 
 func (s *store) copy(person string, source, target object) (step, error) {

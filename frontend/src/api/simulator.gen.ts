@@ -13,7 +13,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Creates a file with `count` freshly generated, distinct PANs. Uploading to the same key again creates a new version. */
+        /**
+         * @description Creates a file with `count` freshly generated, distinct PANs, or with the content of `sample`. Exactly one of the two.
+         *     policy-edited.pdf is policy.docx after a few edits, saved as a PDF. Uploading to the same key again creates a new version.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -27,7 +30,9 @@ export interface paths {
                         person: components["schemas"]["Person"];
                         bucket: components["schemas"]["Bucket"];
                         key: components["schemas"]["Key"];
-                        count: number;
+                        count?: number;
+                        /** @enum {string} */
+                        sample?: "policy.docx" | "policy-edited.pdf";
                     };
                 };
             };

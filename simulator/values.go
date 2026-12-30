@@ -36,6 +36,23 @@ func addPANs(values []string, n int) []string {
 	return values
 }
 
+// makeText returns n made-up words, ten in each line.
+func makeText(n int) []byte {
+	var b strings.Builder
+	for i := range n {
+		for range 2 + rand.IntN(3) {
+			b.WriteByte("bdfgklmnprst"[rand.IntN(12)])
+			b.WriteByte("aeiou"[rand.IntN(5)])
+		}
+		if i%10 == 9 {
+			b.WriteByte('\n')
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return []byte(b.String())
+}
+
 // toCSV and fromCSV are exact opposites, so an edit that changes nothing gives
 // a byte-identical file.
 func toCSV(values []string) []byte {

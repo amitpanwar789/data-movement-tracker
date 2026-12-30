@@ -107,6 +107,7 @@ class KafkaIT extends IntegrationTest {
             last = send(event);
         }
         awaitDone(last);
+        scanAll();
 
         assertThat(count("events")).isEqualTo(3);
         assertThat(count("artifacts")).isEqualTo(2);
@@ -323,6 +324,7 @@ class KafkaIT extends IntegrationTest {
     void scansFileContentThatContainsNul() {
         String upload = upload("s3:up", "xena", 0, "prod-data/nul.txt", "v1", List.of("\0", "ABCPE1234F", "\0"));
         awaitDone(send(upload));
+        scanAll();
 
         assertThat(jdbc.sql("SELECT distinct_count FROM findings").query(Integer.class).single()).isEqualTo(1);
     }
@@ -356,25 +358,27 @@ class KafkaIT extends IntegrationTest {
     }
 
     @Test
-    void storesAndLogsNoRawPii(CapturedOutput output) {
-        List<String> values = List.of("ABCPE1234F", "999999990019", "4111111111111111");
+    void storesAndLogsNoPersonalDataAndNoText(CapturedOutput output) {
+        String sentence = "The merger with Example Ltd is planned for the third quarter. ";
+        List<String> values = List.of("ABCPE1234F", "999999990019", "4111111111111111", sentence.repeat(3), "Nobody may know this. ".repeat(20));
         send(upload("s3:up", "xena", 0, "public-site/a.csv", "v1", values));
         send(read("s3:read", YASH_AWS, 5, "public-site/a.csv", null));
         send(upload("s3:again", YASH_AWS, 6, "team-data/a.csv", "v1", values));
         awaitDone(send(prompt("ai:p", 10, "REDACT", "pan-in-prompt", values.subList(0, 1))));
+        scanAll();
 
         assertThat(count("fingerprints")).isEqualTo(7);
         assertThat(links()).hasSize(1);
         StringBuilder database = new StringBuilder();
-        for (String table : List.of("events", "artifacts", "findings", "fingerprints", "object_reads",
-                "lineage_edges", "alerts")) {
+        for (String table : List.of("events", "artifacts", "findings", "fingerprints", "content_codes",
+                "object_reads", "lineage_edges", "alerts")) {
             assertThat(count(table)).as(table).isPositive();
             jdbc.sql("SELECT t::text FROM " + table + " t").query(String.class).list().forEach(database::append);
         }
         assertThat(output).contains("Processed event s3:up");
-        for (String value : values) {
-            assertThat(database).doesNotContainIgnoringCase(value);
-            assertThat(output.getAll()).doesNotContainIgnoringCase(value);
+        for (String secret : List.of(values.get(0), values.get(1), values.get(2), "merger", "Nobody may know")) {
+            assertThat(database).doesNotContainIgnoringCase(secret);
+            assertThat(output.getAll()).doesNotContainIgnoringCase(secret);
         }
     }
 }

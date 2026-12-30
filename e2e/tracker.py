@@ -36,9 +36,10 @@ def arn(user):
 
 
 def put_content(bucket, key, content, version="v1"):
+    """The content is text or bytes."""
     path = ROOT / "runtime" / "objects" / bucket / key / version
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode() if isinstance(content, str) else content)
     # The containers run as another user, so everything must be readable whatever your umask is.
     path.chmod(0o644)
     for folder in path.parents:
@@ -135,7 +136,11 @@ def wait_records(*records):
 
 
 def artifact(bucket, key):
-    return wait_for(f"artifact {bucket}/{key}", lambda: get("/api/artifacts", bucket=bucket, key=key))[0]
+    """The newest version, once its file has been read. That happens shortly after its event is stored."""
+    def finished():
+        versions = get("/api/artifacts", bucket=bucket, key=key)
+        return versions[0] if versions and versions[0]["scan_status"] != "PENDING" else None
+    return wait_for(f"artifact {bucket}/{key}", finished)
 
 
 def lineage(artifact_id, edges=None):

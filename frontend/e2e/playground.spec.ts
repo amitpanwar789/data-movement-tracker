@@ -40,25 +40,41 @@ test('copy to a public bucket: raises an alert with the whole path', async ({ pa
 
 for (const { keep, add, predicted, link, outcome } of [
   { keep: 100, add: 0, predicted: 'Should be linked, confidence high.', link: 'Same content, confidence high', outcome: 'Correct: linked' },
+  { keep: 60, add: 20, predicted: 'Should be linked, confidence probable.', link: /Similar content \(7\d% of the new file is known\), confidence probable/, outcome: 'Correct: linked' },
+  { keep: 40, add: 60, predicted: 'Should be linked, confidence possible.', link: /Similar content \(\d\d% of the new file is known\), confidence possible/, outcome: 'Correct: linked' },
   { keep: 10, add: 10, predicted: 'Should be linked, confidence probable.', link: 'Matching values (10 of 20), confidence probable', outcome: 'Correct: linked' },
   { keep: 10, add: 11, predicted: 'Should not be linked.', link: 'No known source', outcome: 'Correct: no link' },
   { keep: 9, add: 0, predicted: 'Should not be linked.', link: 'No known source', outcome: 'Correct: no link' },
 ]) {
-  test(`edit on a laptop: ${keep} values kept and ${add} added`, async ({ page }) => {
+  test(`edit on a laptop: ${keep} rows kept and ${add} added`, async ({ page }) => {
     await open(page, 'Edit on a laptop, then upload')
     await press(page, 'Upload the file')
     await press(page, 'Download the file')
     await press(page, 'Edit the file')
     await expect(whatHappened(page)).toContainText('Nothing reached the system.')
 
-    await setSlider(page, /^Values kept from the original/, keep)
-    await setSlider(page, /^New values added/, add)
+    await setSlider(page, /^Rows kept from the original/, keep)
+    await setSlider(page, /^New rows added/, add)
     await expect(prediction(page)).toContainText(predicted)
     await press(page, 'Upload report.csv')
     await expect(whatHappened(page)).toContainText(link)
     await expect(whatHappened(page)).toContainText(`${outcome}, as expected.`)
   })
 }
+
+test('a Word file that is edited and saved as PDF is linked by its text', async ({ page }) => {
+  await open(page, 'Word file, edited and saved as PDF')
+  await press(page, 'Upload the Word file')
+  await press(page, 'Download the file')
+  await press(page, 'Edit and save as PDF')
+  await expect(whatHappened(page)).toContainText('Nothing reached the system.')
+  await press(page, 'Upload final.pdf')
+  await expect(whatHappened(page)).toContainText(/Similar content \(8\d% of the new file is known\), confidence probable/)
+  await expect(whatHappened(page)).toContainText('Correct: linked, as expected.')
+
+  await lineage(page).getByRole('button', { name: /^Similar content, Probable/ }).click()
+  await expect(lineage(page)).toContainText(/Yash downloaded prod-data\/play-\w+\/policy\.docx on .* 8\d% of the text in the new file is also in the downloaded file/)
+})
 
 test('paste into an AI prompt: 40 PANs are blocked and linked to the file', async ({ page }) => {
   await open(page, 'Paste into an AI prompt')

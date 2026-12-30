@@ -153,23 +153,37 @@ class ConfigurationTest {
             .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration.class))
             .withUserConfiguration(PropertiesOnly.class);
 
+    private static final String[] KEYS = {"FINGERPRINT_KEY=k", "CONTENT_KEY=" + TestData.CONTENT_KEY};
+
     @Test
-    void startsOnlyWithAFingerprintKey() {
+    void startsOnlyWithBothKeys() {
         startup.run(context -> assertThat(context).hasFailed());
-        startup.withPropertyValues("FINGERPRINT_KEY=").run(context -> assertThat(context).hasFailed());
-        startup.withPropertyValues("FINGERPRINT_KEY=k").run(context -> {
+        startup.withPropertyValues("FINGERPRINT_KEY=k").run(context -> assertThat(context).hasFailed());
+        startup.withPropertyValues("FINGERPRINT_KEY=k", "CONTENT_KEY=short").run(context -> assertThat(context).hasFailed());
+        startup.withPropertyValues("FINGERPRINT_KEY=", KEYS[1]).run(context -> assertThat(context).hasFailed());
+        startup.withPropertyValues(KEYS).run(context -> {
             TrackerProperties properties = context.getBean(TrackerProperties.class);
             assertThat(properties.lineage()).isEqualTo(new TrackerProperties.Lineage(24, 10, 0.5));
+            assertThat(properties.scan()).isEqualTo(new TrackerProperties.Scan(4, 5, 60, 30, 512));
             assertThat(properties.kafkaTopic()).isEqualTo("activity.v1");
             assertThat(properties.configDir()).isEqualTo("../config");
-            assertThat(properties.toString()).doesNotContain("fingerprint");
+            assertThat(properties.toString()).doesNotContain("Key").doesNotContain(TestData.CONTENT_KEY);
         });
+    }
+
+    /** They are in the public docker-compose.yml. */
+    @ParameterizedTest
+    @ValueSource(strings = {"FINGERPRINT_KEY=local-demo-fingerprint-key", "CONTENT_KEY=local-demo-content-key-that-is-public"})
+    void acceptsTheDemoKeysOnlyInADemo(String demoKey) {
+        startup.withPropertyValues(KEYS).withPropertyValues(demoKey).run(context -> assertThat(context).hasFailed());
+        startup.withPropertyValues(KEYS).withPropertyValues(demoKey, "ALLOW_DEMO_KEYS=true")
+                .run(context -> assertThat(context).hasNotFailed());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"LINEAGE_WINDOW_HOURS=0", "LINEAGE_MIN_SHARED=-1", "LINEAGE_MIN_CONTAINMENT=0",
-        "LINEAGE_MIN_CONTAINMENT=1.1", "LINEAGE_MIN_SHARED=ten"})
-    void rejectsInvalidLineageSettings(String setting) {
-        startup.withPropertyValues("FINGERPRINT_KEY=k", setting).run(context -> assertThat(context).hasFailed());
+        "LINEAGE_MIN_CONTAINMENT=1.1", "LINEAGE_MIN_SHARED=ten", "SCAN_WORKERS=-1", "SCAN_READ_SECONDS=0", "SCAN_MEMORY_MB=10"})
+    void rejectsInvalidSettings(String setting) {
+        startup.withPropertyValues(KEYS).withPropertyValues(setting).run(context -> assertThat(context).hasFailed());
     }
 }

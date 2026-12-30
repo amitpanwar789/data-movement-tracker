@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { LIST_LIMIT, useFiles } from '../api/processor'
 import type { Artifact, TrackedFile } from '../api/types'
-import { countText } from '../ui/text'
+import { countText, scanText } from '../ui/text'
 import { Badge, Findings, Loaded, Time } from '../ui/ui'
 import { withParam } from '../ui/params'
 
@@ -84,7 +84,7 @@ const FileTable = ({ files }: { files: TrackedFile[] }) => (
               <span className="files-under">{file.bucket} <BucketBadge label={file.bucket_label} /></span>
             </td>
             <td><Found item={file} /></td>
-            <td className="files-scan"><ScanStatus status={file.scan_status} /></td>
+            <td className="files-scan"><ScanStatus file={file} /></td>
             <td>{countText(file.versions, 'version')}</td>
             <td className="files-moved">{file.moved_to === 0 ? <span className="muted">No known moves</span> : countText(file.moved_to, 'known move')}</td>
             <td className="files-change">
@@ -109,13 +109,7 @@ export const Deleted = ({ at }: { at: string }) => <><Badge tone="neutral">Delet
 export const Found = ({ item }: { item: Pick<Artifact, 'scan_status' | 'findings'> }) =>
   item.scan_status === 'SCANNED' ? <Findings findings={item.findings} /> : <span className="muted">Not known</span>
 
-const SCAN_TEXT: Record<Artifact['scan_status'], [name: string, reason?: string]> = {
-  SCANNED: ['Scanned'],
-  SKIPPED: ['Skipped', 'Not a CSV, JSON or TXT file, or larger than 10 MB'],
-  FAILED: ['Failed', 'Could not be fetched yet, retrying'],
-}
-
-export function ScanStatus({ status }: { status: Artifact['scan_status'] }) {
-  const [name, reason] = SCAN_TEXT[status]
+export function ScanStatus({ file }: { file: Pick<Artifact, 'scan_status' | 'scan_reason'> }) {
+  const [name, reason] = scanText(file)
   return <>{name}{reason && <span className="files-under muted">{reason}</span>}</>
 }

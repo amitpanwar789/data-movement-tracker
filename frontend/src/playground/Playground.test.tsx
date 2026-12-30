@@ -57,7 +57,11 @@ function fakeBackend() {
       return failure ?? HttpResponse.json(act(body))
     })
   server.use(
-    sim('/sim/uploads', ({ person, bucket, key }) => step('PutObject', 'OBJECT_UPLOADED', person, { bucket, key })),
+    sim('/sim/uploads', ({ person, bucket, key, sample }) => {
+      const result = step('PutObject', 'OBJECT_UPLOADED', person, { bucket, key })
+      if (sample === 'policy-edited.pdf') linkTo([...artifacts.keys()][0]!, idOf({ bucket, key }))
+      return result
+    }),
     sim('/sim/copies', ({ person, source, target }) => {
       const result = step('CopyObject', 'OBJECT_COPIED', person, target)
       edges.push({ parent_id: idOf(source), child_id: idOf(target), method: 'DIRECT_COPY', confidence: 'CERTAIN', evidence: {} })
@@ -177,35 +181,45 @@ test('the next step stays locked until the backend has stored the previous one, 
 })
 
 test('edit on a laptop: the prediction follows the sliders and is compared with the backend', async () => {
-  backend.link = { ...PROBABLE, evidence: { shared_values: 60, child_values: 120 } }
+  backend.link = { method: 'SIMILAR_CONTENT', confidence: 'PROBABLE', evidence: { compared: 'TEXT', share_of_new: 0.754, share_of_old: 0.6 } }
   const user = await openScenario('Edit on a laptop, then upload')
   await press(user, 'Upload the file', 'Download the file', 'Edit the file')
   expect(within(happened()).getByText('Nothing reached the system.')).toBeVisible()
   expect(backend.sent).toHaveLength(2)
 
-  move(/New values added/, 0)
-  move(/Values kept/, 100)
+  move(/New rows added/, 0)
+  move(/Rows kept/, 100)
   expect(prediction()).toHaveTextContent('Should be linked, confidence high. Nothing was changed')
-  move(/Values kept/, 9)
-  expect(prediction()).toHaveTextContent('Should not be linked. Only 9 of its 9 PANs')
-  move(/Values kept/, 60)
-  move(/New values added/, 61)
-  expect(prediction()).toHaveTextContent('60 of its 121 PANs come from the original (49%). A link needs at least half.')
-  move(/New values added/, 60)
-  expect(prediction()).toHaveTextContent('Should be linked, confidence probable.')
+  move(/Rows kept/, 9)
+  expect(prediction()).toHaveTextContent('Should not be linked. 9 of its 9 rows come from the original (100%). The file is too short')
+  move(/Rows kept/, 40)
+  move(/New rows added/, 60)
+  expect(prediction()).toHaveTextContent('Should be linked, confidence possible. 40 of its 100 rows come from the original (40%).')
+  move(/Rows kept/, 60)
+  move(/New rows added/, 20)
+  expect(prediction()).toHaveTextContent('Should be linked, confidence probable. 60 of its 80 rows')
 
   await press(user, 'Upload report.csv')
   expect(await within(happened()).findByText('Correct: linked, as expected.')).toBeVisible()
-  expect(within(happened()).getByText(/Matching values \(60 of 120\), confidence probable/)).toBeVisible()
+  expect(within(happened()).getByText(/Similar content \(75% of the new file is known\), confidence probable/)).toBeVisible()
   expect(backend.sent.at(-1)).toMatchObject({
-    path: '/sim/edits', body: { person: 'yash', keep: 60, add: 60, source: { bucket: 'prod-data' }, target: { bucket: 'team-data', key: expect.stringMatching(/report\.csv$/) } },
+    path: '/sim/edits', body: { person: 'yash', keep: 60, add: 20, source: { bucket: 'prod-data' }, target: { bucket: 'team-data', key: expect.stringMatching(/report\.csv$/) } },
   })
 })
 
 test('says so when the backend decides differently from the prediction', async () => {
   const user = await openScenario('Edit on a laptop, then upload') // backend.link stays null
   await press(user, 'Upload the file', 'Download the file', 'Edit the file', 'Upload report.csv')
-  expect(await within(happened()).findByText('Wrong: we expected a link by “Matching values”. The backend decides.')).toBeVisible()
+  expect(await within(happened()).findByText('Wrong: we expected a link by “Similar content”. The backend decides.')).toBeVisible()
+})
+
+test('a Word file that comes back as an edited PDF is linked by its text', async () => {
+  backend.link = { method: 'SIMILAR_CONTENT', confidence: 'PROBABLE', evidence: { compared: 'TEXT', share_of_new: 0.889, share_of_old: 0.94 } }
+  const user = await openScenario('Word file, edited and saved as PDF')
+  await press(user, 'Upload the Word file', 'Download the file', 'Edit and save as PDF', 'Upload final.pdf')
+  expect(await within(happened()).findByText('Correct: linked, as expected.')).toBeVisible()
+  expect(within(happened()).getByText(/88% of the new file is known/)).toBeVisible()
+  expect(backend.sent.map(({ body }) => body.sample)).toEqual(['policy.docx', undefined, 'policy-edited.pdf'])
 })
 
 test('paste into a prompt: 40 real values are blocked, and linked to the file', async () => {
@@ -353,22 +367,22 @@ test('a link by another method than predicted is a wrong prediction', async () =
   backend.link = PROBABLE
   const user = await openScenario('Edit on a laptop, then upload')
   await press(user, 'Upload the file', 'Download the file', 'Edit the file')
-  move(/Values kept/, 100)
-  move(/New values added/, 0)
+  move(/Rows kept/, 100)
+  move(/New rows added/, 0)
   await press(user, 'Upload report.csv')
   expect(await within(happened()).findByText(/Wrong: we expected a link by “Same content”/)).toBeVisible()
 })
 
 test('the controls are locked while sending, and the prediction made at that moment is the one compared', async () => {
-  backend.link = PROBABLE
+  backend.link = { method: 'SIMILAR_CONTENT', confidence: 'PROBABLE' }
   const user = await openScenario('Edit on a laptop, then upload')
   await press(user, 'Upload the file', 'Download the file', 'Edit the file')
   await button('Upload report.csv')
   let answer = () => {}
   backend.answering = new Promise<void>((resolve) => { answer = resolve })
   await press(user, 'Upload report.csv')
-  expect(screen.getByRole('slider', { name: /New values added/ })).toBeDisabled()
-  move(/New values added/, 200) // a browser would not allow this; it must not matter either
+  expect(screen.getByRole('slider', { name: /New rows added/ })).toBeDisabled()
+  move(/New rows added/, 200) // a browser would not allow this; it must not matter either
   answer()
   expect(await within(happened()).findByText('Correct: linked, as expected.')).toBeVisible()
 })

@@ -21,12 +21,13 @@ final class ApiModels {
 
     record Artifact(UUID id, String kind, String label, String eventId, String personId,
                     OffsetDateTime createdAt, String bucket, String key, String versionId,
-                    String scanStatus, OffsetDateTime deletedAt, @JsonRawValue String findings) {}
+                    String scanStatus, String scanReason, String mediaType, OffsetDateTime deletedAt,
+                    @JsonRawValue String findings) {}
 
     /** The newest version of an S3 file. */
     record File(UUID id, String label, String eventId, String personId, OffsetDateTime createdAt,
-                String bucket, String key, String versionId, String scanStatus, OffsetDateTime deletedAt,
-                @JsonRawValue String findings, int versions, int movedTo) {}
+                String bucket, String key, String versionId, String scanStatus, String scanReason, String mediaType,
+                OffsetDateTime deletedAt, @JsonRawValue String findings, int versions, int movedTo) {}
 
     /** Adds bucket_label to an Artifact or File. The label is in buckets.yaml, not in the database. */
     record Labelled<T>(@JsonUnwrapped T item, BucketLabel bucketLabel) {}

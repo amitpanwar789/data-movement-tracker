@@ -1,6 +1,6 @@
 """
 Causes real failures, and checks that Prometheus raises the right alert, nothing else, and that it goes away.
-Takes about 20 minutes, because most alerts wait a while on purpose. Run one with: test_monitoring.py Monitoring.test_3
+Takes about 25 minutes, because most alerts wait a while on purpose. Run one with: test_monitoring.py Monitoring.test_3
 """
 import json, subprocess, time, unittest, urllib.parse, uuid
 
@@ -53,6 +53,19 @@ class Monitoring(unittest.TestCase):
     def uploads(self, count):
         """Different names, so that every partition gets some."""
         t.deliver(*[t.upload("xena", "team-data", f"{self.run_id}/{i}.csv", t.csv(t.pans(3)), t.now()) for i in range(count)])
+
+    def lock(self, table):
+        """Another program locks a table, for up to 10 minutes. Returns how to end that."""
+        blocker = subprocess.Popen(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "tracker", "-d", "tracker", "-c",
+                                    f"BEGIN; LOCK TABLE {table}; SELECT pg_sleep(600)"], cwd=t.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def unlock():
+            sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()")
+        self.addCleanup(blocker.wait)
+        self.addCleanup(unlock)
+        t.wait_for("the lock", lambda: sql(f"SELECT 1 FROM pg_locks WHERE relation = '{table}'::regclass "
+                                           "AND mode = 'AccessExclusiveLock' AND granted"))
+        return unlock
 
     def produce(self, topic, message, *options):
         compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-console-producer.sh", "--bootstrap-server", "localhost:9092",
@@ -127,12 +140,7 @@ class Monitoring(unittest.TestCase):
         compose("stop", "fake-ai")
         for _ in range(5):
             self.assertEqual(t.prompt("Hello")[0], 502)
-        blocker = subprocess.Popen(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "tracker", "-d", "tracker", "-c",
-                                    "BEGIN; LOCK TABLE lineage_edges; SELECT pg_sleep(600)"], cwd=t.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(blocker.wait)
-        self.addCleanup(sql, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()")
-        t.wait_for("the lock", lambda: sql("SELECT 1 FROM pg_locks WHERE relation = 'lineage_edges'::regclass "
-                                           "AND mode = 'AccessExclusiveLock' AND granted"))
+        unlock = self.lock("lineage_edges")
         self.uploads(5)
 
         self.expect("LogsNotUnderstood", "NewDeadLetter", "ProviderFailing", also=["FilesCannotBeScanned"], timeout=60)
@@ -140,9 +148,19 @@ class Monitoring(unittest.TestCase):
         self.assertEqual(number("max(tracker_failed_scans_waiting)"), 1)
 
         # Repair all of it.
-        sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()")
+        unlock()
         t.put_content("team-data", f"{self.run_id}/never.csv", t.csv(t.pans(3)))
         self.quiet()
+
+    def test_5b_files_are_not_read(self):
+        """The workers cannot store what they found, so new files pile up. Events are still stored, and links still made."""
+        unlock = self.lock("findings")
+        self.uploads(5)
+        self.expect("ScanningBehind")
+        self.assertEqual(number("max(tracker_scans_waiting)"), 5)
+        unlock()
+        self.quiet()
+        self.assertEqual(number("max(tracker_scans_waiting)"), 0)
 
     def test_6_one_event_blocks_its_partition_while_everything_looks_healthy(self):
         """The dead-letter topic refuses the bad message, so it is tried for ever. All services are up."""

@@ -1,5 +1,5 @@
 """Breaks the running Docker Compose stack in different ways, and checks that no event is lost or stored twice."""
-import json, subprocess, time, unittest, uuid
+import gzip, json, subprocess, time, unittest, uuid
 
 import tracker as t
 
@@ -72,7 +72,10 @@ class Failures(unittest.TestCase):
             WHERE e.payload->'resource'->>'key' LIKE '{self.run_id}/%'""").split("|"))
 
     def assert_all_stored(self, count):
+        """A file is read shortly after its event is stored, and only then can there be an alert."""
         t.wait_for(f"{count} events", lambda: self.stored()[0] >= count, timeout=90)
+        t.wait_for("all files to be read", lambda: sql(f"""
+            SELECT count(*) FROM artifacts WHERE object_key LIKE '{self.run_id}/%' AND scan_status = 'PENDING'""") == "0", timeout=90)
         self.assertEqual(self.stored(), (count, count, count))
 
     def test_1_processor_crashes_in_the_middle_of_a_burst(self):
@@ -136,8 +139,7 @@ class Failures(unittest.TestCase):
                  "resource": {"bucket": "prod-data", "key": "replayed.csv", "version_id": None}}
         self.produce("activity.v1.dlq", json.dumps(event))
         self.assertIn("Replayed", compose("exec", "-T", "processor", "java", "-cp", "/app/processor.jar",
-                                          "-Dloader.main=com.datamovement.processor.ReplayDeadLetters",
-                                          "org.springframework.boot.loader.launch.PropertiesLauncher"))
+                                          "com.datamovement.processor.ReplayDeadLetters"))
         t.wait_for("the replayed event", lambda: sql(f"SELECT 1 FROM events WHERE event_id = 's3:{self.run_id}'"))
         t.wait_for("the bad message to come back", lambda: self.dead_letters().count(bad) == 2)
 
@@ -166,6 +168,25 @@ class Failures(unittest.TestCase):
         self.assertEqual(len(t.alerts_for(late["id"])), 1)
         [edge] = t.lineage(copy["id"], edges=1)["edges"]
         self.assertEqual((edge["parent_id"], edge["method"]), (late["id"], "SAME_CONTENT"))
+
+    def test_7b_malicious_files_stop_nobody_else(self):
+        """There are four scan workers, and four files that would keep one busy for hours or fill its memory."""
+        slow = "a" + "\u0300" * 2_000_000 + "\u0316" * 2_000_000  # sorting these signs correctly takes hours
+        bad = {"slow-1": slow, "slow-2": "b" + slow, "grows": "\ufdfa" * 5_000_000,  # each sign becomes 18 letters
+               "bomb": b"some text " * 30_000_000, "zeros": "a,b\nx,0." + "0" * 9_000_000 + "1\ny,2\n"}
+        restarts = inspect("processor", ".RestartCount")
+        t.deliver(*[t.upload("xena", "prod-data", self.key(f"{name}.gz"), gzip.compress(c if isinstance(c, bytes) else c.encode(), 1), t.minutes_ago(9))
+                    for name, c in bad.items()])
+        t.wait_for("the workers to be busy", lambda: sql("SELECT count(*) FROM artifacts WHERE next_scan_at > now()") != "0")
+        good = [t.upload("xena", "public-site", self.key(f"{i}.csv"), t.csv(t.pans(5)), t.minutes_ago(2 * 24 * 60)) for i in range(20)]
+        t.deliver(*good)
+        t.wait_for("the alerts of the ordinary files", lambda: self.stored()[2] == 20, timeout=60)
+        t.wait_for("the end of the others", lambda: sql(f"""
+            SELECT count(*) FROM artifacts WHERE object_key LIKE '{self.run_id}/%.gz' AND scan_status IN ('SCANNED', 'HASH_ONLY')""") == "5", timeout=240)
+        reasons = dict(line.split("|") for line in sql(f"""
+            SELECT split_part(object_key, '/', 2), scan_reason FROM artifacts WHERE object_key LIKE '{self.run_id}/%.gz' AND scan_reason IS NOT NULL""").splitlines())
+        self.assertEqual(reasons, {"slow-1.gz": "TOO_SLOW", "slow-2.gz": "TOO_SLOW", "grows.gz": "TOO_LARGE", "bomb.gz": "TOO_LARGE"})
+        self.assertEqual(inspect("processor", ".RestartCount"), restarts, "the processor crashed")
 
     def test_8_replacing_every_container_keeps_the_data(self):
         t.deliver(*self.files(5))

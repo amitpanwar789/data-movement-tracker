@@ -71,7 +71,7 @@ test('says when a file was deleted or could not be scanned', async () => {
   onGet('/api/artifacts/:id', { ...customers, scan_status: 'FAILED', findings: [], deleted_at: prompt.created_at })
   const user = openGraph(promptLineage)
   await user.click(await node(/customers\.csv xena/))
-  expect(await details().findByText(/Not known, because it is not scanned/)).toBeVisible()
+  expect(await details().findByText(/Not known, because its text is not known/)).toBeVisible()
   expect(details().queryByText('Nothing sensitive')).not.toBeInTheDocument()
   expect(details().queryByText('No')).not.toBeInTheDocument()
 })

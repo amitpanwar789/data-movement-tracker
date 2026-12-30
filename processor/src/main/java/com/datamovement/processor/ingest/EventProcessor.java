@@ -1,20 +1,21 @@
 package com.datamovement.processor.ingest;
 
 import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
-import com.datamovement.processor.ingest.EventRepository.FailedScan;
+import com.datamovement.processor.ingest.EventRepository.DueScan;
 import com.datamovement.processor.lineage.LineageService;
 import com.datamovement.processor.policy.AlertService;
-import com.datamovement.processor.scan.FileScanner;
 import com.datamovement.processor.scan.ScanResult;
 import com.datamovement.processor.scan.ScanStatus;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Saves one event. Its links are added shortly afterwards, by the linking workers. */
+/**
+ * Saves one event. A file is only read shortly afterwards, by the scan workers, and the links are added by the
+ * linking workers. So a slow or broken file never holds up the topic.
+ */
 @Service
 public class EventProcessor {
 
@@ -22,21 +23,19 @@ public class EventProcessor {
 
     private final EventRepository repository;
     private final Identities identities;
-    private final FileScanner scanner;
     private final LineageService lineage;
     private final AlertService alerts;
 
-    public EventProcessor(EventRepository repository, Identities identities, FileScanner scanner,
-                          LineageService lineage, AlertService alerts) {
+    public EventProcessor(EventRepository repository, Identities identities, LineageService lineage,
+                          AlertService alerts) {
         this.repository = repository;
         this.identities = identities;
-        this.scanner = scanner;
         this.lineage = lineage;
         this.alerts = alerts;
     }
 
     /**
-     * All changes for one event, and the note for the linking workers, commit together or not at all.
+     * All changes for one event, and the work it leaves for the workers, commit together or not at all.
      * Returns false for a duplicate, which changes nothing.
      */
     @Transactional
@@ -62,34 +61,33 @@ public class EventProcessor {
         return true;
     }
 
-    /** Adds the result of a late scan, then does what a successful scan would have done at first. */
+    /** Adds what was found in a file, or that it could not be fetched, and passes it on. */
     @Transactional
-    void completeScan(FailedScan file, ScanResult scan) {
+    void completeScan(DueScan file, ScanResult scan) {
         if (!repository.updateScan(file.id(), scan)) {
-            return; // another instance was faster
+            return;
         }
+        // Also if it could not be fetched: a copy names its source, so its link needs no content.
         lineage.onArtifactCreated(file.eventId());
-        alerts.onS3Artifact(file.eventId(), file.id(), file.bucket(), scan.findings());
-        log.info("Scanned the file of event {} on retry ({})", file.eventId(), scan.status());
+        if (scan.status() != ScanStatus.FAILED) {
+            alerts.onS3Artifact(file.eventId(), file.id(), file.bucket(), scan.findings());
+        }
+        log.info("Scanned the file of event {} ({})", file.eventId(), scan.status());
     }
 
     private void storeFile(ActivityEvent event, String personId) {
         ObjectRef file = event.resource();
-        ScanResult scan = scanner.scan(event.eventId(), file.bucket(), file.key(), file.versionId());
-        repository.lockFile(file); // after the scan, which can be slow
-        Optional<UUID> artifactId = repository.insertArtifact(event, personId, scan);
-        if (artifactId.isEmpty()) {
+        repository.lockFile(file);
+        if (repository.insertArtifact(event, personId, ScanResult.PENDING).isEmpty()) {
             log.warn("Event {} describes a file version that is already stored", event.eventId());
             return;
         }
         repository.updateDeletedAt(file, event.occurredAt());
-        lineage.onArtifactCreated(event.eventId());
-        alerts.onS3Artifact(event.eventId(), artifactId.get(), file.bucket(), scan.findings());
     }
 
     private void storePrompt(ActivityEvent event, String personId) {
         ActivityEvent.Prompt prompt = event.prompt();
-        ScanResult scan = new ScanResult(ScanStatus.SCANNED, null, prompt.findings());
+        ScanResult scan = ScanResult.ofPrompt(prompt.findings());
         // The event is new and a prompt has no file version, so this insert cannot conflict.
         UUID artifactId = repository.insertArtifact(event, personId, scan).orElseThrow();
         lineage.onArtifactCreated(event.eventId());

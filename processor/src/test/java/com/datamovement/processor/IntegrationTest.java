@@ -4,6 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.datamovement.processor.ingest.EventParser;
 import com.datamovement.processor.ingest.EventProcessor;
+import com.datamovement.processor.ingest.ScanQueue;
 import com.datamovement.processor.lineage.Linker;
 import com.datamovement.processor.scan.DataType;
 import com.datamovement.processor.scan.Fingerprinter;
@@ -40,9 +41,9 @@ import tools.jackson.databind.json.JsonMapper;
  * context, so the containers start once. Tables and files are fresh for each test.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
-        "FINGERPRINT_KEY=" + TestData.KEY,
-        // Tests start scan retries and linking themselves.
-        "SCAN_RETRY_SECONDS=3600", "LINK_WORKERS=0",
+        "FINGERPRINT_KEY=" + TestData.KEY, "CONTENT_KEY=" + TestData.CONTENT_KEY,
+        // Tests start scanning and linking themselves.
+        "SCAN_RETRY_SECONDS=3600", "SCAN_WORKERS=0", "LINK_WORKERS=0",
         // Spring Boot turns this off in tests.
         "management.prometheus.metrics.export.enabled=true"})
 @AutoConfigureMockMvc
@@ -88,6 +89,8 @@ public abstract class IntegrationTest {
     @Autowired
     private EventProcessor processor;
     @Autowired
+    protected ScanQueue scans;
+    @Autowired
     protected Linker linker;
     @Autowired
     private Fingerprinter fingerprinter;
@@ -118,31 +121,49 @@ public abstract class IntegrationTest {
         linkAll();
     }
 
-    /** Handles every waiting note, as the background workers would. */
+    /** Reads every waiting file, as the background workers would. */
+    protected void scanAll() {
+        while (scans.scanNext()) {
+            // The next file.
+        }
+    }
+
+    /** Handles every waiting file and note. */
     protected void linkAll() {
+        scanAll();
         while (linker.linkNext()) {
             // The next note.
         }
     }
 
-    /** Only saves the events. Their links are still missing. */
+    /** Saves the events and reads their files. Their links are still missing. */
     protected void save(String... events) {
         for (String event : events) {
-            try {
-                processor.process(parser.parse(event), event);
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
+            saveUnread(event);
+            scanAll();
+        }
+    }
+
+    /** Only saves the event. Its file is not read yet. */
+    protected void saveUnread(String event) {
+        try {
+            processor.process(parser.parse(event), event);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 
     // ---- Files and events. A path is "bucket/key". Times are minutes after START.
 
     protected static void putFile(String path, String version, List<String> values) {
+        putFile(path, version, ("id,value\n" + String.join("\n", values)).getBytes(UTF_8));
+    }
+
+    protected static void putFile(String path, String version, byte[] content) {
         try {
             Path file = OBJECTS.resolve(path).resolve(version);
             Files.createDirectories(file.getParent());
-            Files.writeString(file, "id,value\n" + String.join("\n", values));
+            Files.write(file, content);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -161,6 +182,20 @@ public abstract class IntegrationTest {
     protected String upload(String id, String rawId, int minute, String path, String version, List<String> values) {
         putFile(path, version, values);
         return s3(id, rawId, "OBJECT_UPLOADED", minute, object(path, version), null);
+    }
+
+    protected String upload(String id, String rawId, int minute, String path, String version, byte[] content) {
+        putFile(path, version, content);
+        return s3(id, rawId, "OBJECT_UPLOADED", minute, object(path, version), null);
+    }
+
+    /** Uploads one of the sample files. */
+    protected String uploadSample(String id, String rawId, int minute, String path, String sample) {
+        try {
+            return upload(id, rawId, minute, path, "v1", Files.readAllBytes(TestData.FILES.resolve(sample)));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     protected String read(String id, String rawId, int minute, String path, String version) {

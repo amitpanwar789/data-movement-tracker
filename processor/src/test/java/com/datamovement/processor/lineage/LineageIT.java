@@ -65,6 +65,20 @@ class LineageIT extends IntegrationTest {
         process(upload("s3:up", "xena", 0, FILE, "v1", pans(0, 500)), yashReads(5),
                 yashUploads(10, join(pans(0, 290), pans(1000, 1010))));
 
+        assertThat(links()).isEqualTo(Map.of("s3:child", "s3:up SIMILAR_CONTENT PROBABLE"));
+        assertThat(evidenceFor("s3:child"))
+                .containsEntry("read_event_id", "s3:read").containsEntry("read_at", "2027-01-04T10:05:00Z")
+                .containsEntry("compared", "TEXT").containsKeys("shared_pieces", "new_pieces", "old_pieces")
+                .hasEntrySatisfying("share_of_new", share -> assertThat((double) share).isBetween(0.94, 0.98))
+                .hasEntrySatisfying("share_of_old", share -> assertThat((double) share).isBetween(0.56, 0.60));
+    }
+
+    /** The values are in another order, so the text is different. */
+    @Test
+    void personalDataStillLinksWhatTheTextCannot() {
+        process(upload("s3:up", "xena", 0, FILE, "v1", pans(0, 500)), yashReads(5),
+                yashUploads(10, join(pans(0, 290).reversed(), pans(1000, 1010))));
+
         assertThat(links()).isEqualTo(Map.of("s3:child", "s3:up PII_OVERLAP PROBABLE"));
         assertThat(evidenceFor("s3:child")).isEqualTo(Map.of(
                 "read_event_id", "s3:read", "read_at", "2027-01-04T10:05:00Z",
@@ -153,20 +167,14 @@ class LineageIT extends IntegrationTest {
     }
 
     @Test
-    void unscannedParentCountsForCopiesOnly() {
-        process(upload("s3:skipped", "xena", 0, "prod-data/a.pdf", "v1", pans(0, 50)),
-                copy("s3:c1", 1, "prod-data/a.pdf", "v1", "team-data/a.pdf", "v1"),
-                // No file was written for this one, so its scan fails.
-                copy("s3:failed", 2, "prod-data/none.csv", null, "team-data/none.csv", "v1"),
-                copy("s3:c2", 3, "team-data/none.csv", "v1", "team-data/none2.csv", "v1"),
-                read("s3:read", YASH_AWS, 5, "prod-data/a.pdf", "v1"),
+    void aFileThatCannotBeFetchedCountsForCopiesOnly() {
+        process(copy("s3:failed", 2, "prod-data/none.csv", null, "team-data/none.csv", "v1"), // no file was written
+                copy("s3:copy", 3, "team-data/none.csv", "v1", "team-data/none2.csv", "v1"),
+                read("s3:read", YASH_AWS, 5, "team-data/none.csv", "v1"),
                 yashUploads(10, pans(0, 50)));
 
-        assertThat(jdbc.sql("SELECT scan_status FROM artifacts WHERE event_id IN ('s3:skipped', 's3:failed') ORDER BY 1")
-                .query(String.class).list()).containsExactly("FAILED", "SKIPPED");
-        assertThat(links()).isEqualTo(Map.of(
-                "s3:c1", "s3:skipped DIRECT_COPY CERTAIN",
-                "s3:c2", "s3:failed DIRECT_COPY CERTAIN"));
+        assertThat(jdbc.sql("SELECT scan_status FROM artifacts WHERE event_id = 's3:failed'").query(String.class).single()).isEqualTo("FAILED");
+        assertThat(links()).isEqualTo(Map.of("s3:copy", "s3:failed DIRECT_COPY CERTAIN"));
     }
 
     // ---- Finding a file version (7.1)
@@ -187,7 +195,7 @@ class LineageIT extends IntegrationTest {
                 upload("s3:v2", "xena", 8, FILE, "v2", pans(0, 50)),
                 read("s3:read", YASH_AWS, 5, FILE, null),
                 yashUploads(10, pans(0, 40)));
-        assertThat(links()).isEqualTo(Map.of("s3:child", "s3:v1 PII_OVERLAP PROBABLE"));
+        assertThat(links()).isEqualTo(Map.of("s3:child", "s3:v1 SIMILAR_CONTENT PROBABLE"));
     }
 
     @Test
@@ -203,14 +211,14 @@ class LineageIT extends IntegrationTest {
     void overwritingAFileLinksTheNewVersionToTheOldOne() {
         process(uploadCustomers(), read("s3:read", YASH_AWS, 5, FILE, null),
                 upload("s3:v2", YASH_AWS, 10, FILE, "v2", pans(0, 90)));
-        assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:up PII_OVERLAP PROBABLE"));
+        assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:up SIMILAR_CONTENT PROBABLE"));
     }
 
     @Test
     void readAndOverwriteInTheSameSecondStillFindTheOldVersion() {
         process(uploadCustomers(), read("s3:read", YASH_AWS, 5, FILE, null),
                 upload("s3:v2", YASH_AWS, 5, FILE, "v2", pans(0, 90)));
-        assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:up PII_OVERLAP PROBABLE"));
+        assertThat(links()).isEqualTo(Map.of("s3:v2", "s3:up SIMILAR_CONTENT PROBABLE"));
     }
 
     /** Somebody's own new version must not be taken for the one that they read, whichever event is last. */
@@ -276,17 +284,17 @@ class LineageIT extends IntegrationTest {
         process(read("s3:read", YASH_AWS, 6, "team-data/copy.csv", null), yashUploads(10, pans(0, 50)),
                 copy("s3:copy", 5, FILE, null, "team-data/copy.csv", "v1"), uploadCustomers());
         assertThat(links()).isEqualTo(Map.of(
-                "s3:child", "s3:copy PII_OVERLAP PROBABLE",
+                "s3:child", "s3:copy SIMILAR_CONTENT PROBABLE",
                 "s3:copy", "s3:up DIRECT_COPY CERTAIN"));
     }
 
     @Test
     void lateVersionReplacesTheParent() {
         process(uploadCustomers(), read("s3:read", YASH_AWS, 5, FILE, null), yashUploads(10, pans(0, 50)));
-        assertThat(links()).containsEntry("s3:child", "s3:up PII_OVERLAP PROBABLE");
+        assertThat(links()).containsEntry("s3:child", "s3:up SIMILAR_CONTENT PROBABLE");
 
         process(upload("s3:v2", "xena", 4, FILE, "v2", pans(0, 60)));
-        assertThat(links()).isEqualTo(Map.of("s3:child", "s3:v2 PII_OVERLAP PROBABLE"));
+        assertThat(links()).isEqualTo(Map.of("s3:child", "s3:v2 SIMILAR_CONTENT PROBABLE"));
     }
 
     @Test

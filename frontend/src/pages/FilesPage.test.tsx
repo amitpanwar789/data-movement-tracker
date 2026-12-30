@@ -22,12 +22,14 @@ test('shows one row per file, with what was found and where it went', async () =
   for (const text of ['public-site', 'Public', '1 version', 'No known moves', 'rahul', 'Deleted']) expect(await row('data.csv')).toHaveTextContent(text)
 })
 
-test.each<[TrackedFile['scan_status'], string, string]>([
-  ['SCANNED', 'Scanned', 'Nothing sensitive'],
-  ['SKIPPED', 'Not a CSV, JSON or TXT file, or larger than 10 MB', 'Not known'],
-  ['FAILED', 'Could not be fetched yet, retrying', 'Not known'],
-])('explains the scan status %s', async (scan_status, reason, found) => {
-  onGet('/api/files', [{ ...customersFile, scan_status, findings: [] }])
+test.each<[TrackedFile['scan_status'], TrackedFile['scan_reason'], string, string]>([
+  ['PENDING', null, 'Not read yet', 'Not known'],
+  ['SCANNED', null, 'Scanned', 'Nothing sensitive'],
+  ['HASH_ONLY', 'NO_TEXT', 'No text in it, as in an image, a video or a scan', 'Not known'],
+  ['HASH_ONLY', 'LOCKED', 'Protected with a password', 'Not known'],
+  ['FAILED', null, 'Could not be read yet, retrying', 'Not known'],
+])('explains the scan status %s %s', async (scan_status, scan_reason, reason, found) => {
+  onGet('/api/files', [{ ...customersFile, scan_status, scan_reason, findings: [] }])
   openApp('/files')
   const file = await row('customers.csv')
   expect(file).toHaveTextContent(reason)

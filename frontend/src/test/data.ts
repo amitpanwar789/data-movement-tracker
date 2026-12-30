@@ -6,7 +6,7 @@ const at = (minute: number) => `2027-01-04T10:${String(minute).padStart(2, '0')}
 
 export const customers: Artifact = {
   id: '00000000-0000-4000-8000-000000000001', kind: 'S3_OBJECT', label: 'prod-data/customers.csv', event_id: 's3:up', person_id: 'xena',
-  created_at: at(0), bucket: 'prod-data', bucket_label: 'private', key: 'customers.csv', version_id: 'v1', scan_status: 'SCANNED',
+  created_at: at(0), bucket: 'prod-data', bucket_label: 'private', key: 'customers.csv', version_id: 'v1', scan_status: 'SCANNED', scan_reason: null, media_type: null,
   deleted_at: null, findings: [{ data_type: 'IN_PAN', distinct_count: 500 }],
 }
 export const publicCopy: Artifact = {
@@ -89,9 +89,9 @@ export const promptEvent: TrackedEvent = {
 }
 
 const file = (artifact: Artifact, moved_to: number): TrackedFile => {
-  const { id, label, event_id, person_id, created_at, scan_status, deleted_at, findings } = artifact
+  const { id, label, event_id, person_id, created_at, scan_status, scan_reason, media_type, deleted_at, findings } = artifact
   return {
-    id, label, event_id, person_id, created_at, scan_status, deleted_at, findings, bucket: artifact.bucket!, bucket_label: artifact.bucket_label!,
+    id, label, event_id, person_id, created_at, scan_status, scan_reason, media_type, deleted_at, findings, bucket: artifact.bucket!, bucket_label: artifact.bucket_label!,
     key: artifact.key!, version_id: artifact.version_id!, versions: 1, moved_to,
   }
 }

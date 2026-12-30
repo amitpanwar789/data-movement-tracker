@@ -24,7 +24,7 @@ class ApiRepository {
 
     private static final String ARTIFACT_COLUMNS = """
             a.id, a.kind, %s AS label, a.event_id, a.person_id, a.created_at, a.bucket,
-            a.object_key AS key, a.version_id, a.scan_status, a.deleted_at,
+            a.object_key AS key, a.version_id, a.scan_status, a.scan_reason, a.media_type, a.deleted_at,
             (SELECT coalesce(jsonb_agg(jsonb_build_object('data_type', f.data_type,
                                                           'distinct_count', f.distinct_count)
                                        ORDER BY f.data_type), '[]')

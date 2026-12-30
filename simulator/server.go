@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"embed"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -24,8 +25,13 @@ var (
 	buckets = []string{"prod-data", "team-data", "public-site"}
 	// A key becomes a folder path, so this also keeps us inside OBJECTS_DIR: there is
 	// exactly one "/", and neither part can start with a dot.
-	keyPattern = regexp.MustCompile(`^play-[a-z0-9]{1,12}/[A-Za-z0-9][A-Za-z0-9._-]{0,60}[.](csv|txt)$`)
+	keyPattern = regexp.MustCompile(`^play-[a-z0-9]{1,12}/[A-Za-z0-9][A-Za-z0-9._-]{0,60}[.](csv|txt|docx|pdf)$`)
 )
+
+// The same policy as a Word file, and as a PDF after an edit. Made by processor/src/test/resources/files/make.py.
+//
+//go:embed samples
+var samples embed.FS
 
 type server struct{ store *store }
 
@@ -86,13 +92,27 @@ func (s *server) upload(r *http.Request) (any, error) {
 		Bucket string `json:"bucket"`
 		Key    string `json:"key"`
 		Count  *int   `json:"count"` // a pointer, to tell a missing number from 0
+		Sample string `json:"sample"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	target := object{in.Bucket, in.Key}
 	// cmp.Or returns the first error that is not nil.
-	if err := cmp.Or(checkPerson(in.Person), checkObject(target), checkNumber("count", in.Count, 0)); err != nil {
+	if err := cmp.Or(checkPerson(in.Person), checkObject(target)); err != nil {
+		return nil, err
+	}
+	if (in.Count == nil) == (in.Sample == "") {
+		return nil, badInput("give either count or sample")
+	}
+	if in.Sample != "" {
+		content, err := samples.ReadFile("samples/" + in.Sample)
+		if err != nil {
+			return nil, badInput("sample must be policy.docx or policy-edited.pdf")
+		}
+		return s.store.uploadContent(in.Person, target, content)
+	}
+	if err := checkNumber("count", in.Count, 0); err != nil {
 		return nil, err
 	}
 	return s.store.upload(in.Person, target, *in.Count)
@@ -188,7 +208,7 @@ func checkObject(o object) error {
 		return badInput(fmt.Sprintf("bucket must be one of %v", buckets))
 	}
 	if !keyPattern.MatchString(o.Key) {
-		return badInput("key must look like play-abc123/name.csv or .txt")
+		return badInput("key must look like play-abc123/name.csv, .txt, .docx or .pdf")
 	}
 	return nil
 }

@@ -1,11 +1,24 @@
 package com.datamovement.processor.lineage;
 
+import static java.util.stream.Collectors.toCollection;
+import static java.util.stream.Collectors.toMap;
+
 import com.datamovement.processor.TrackerProperties;
 import com.datamovement.processor.lineage.LineageGraph.Edge;
 import com.datamovement.processor.lineage.LineageGraph.Node;
+import com.datamovement.processor.scan.ContentCodes;
+import com.datamovement.processor.scan.ContentCodes.Kind;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -88,7 +101,6 @@ class LineageRepository {
                         ORDER BY v.created_at DESC, v.event_id DESC
                         LIMIT 1) parent ON true
                     WHERE c.id = :childId
-                      AND parent.scan_status = 'SCANNED'
                       AND parent.created_at < c.created_at
                     ORDER BY parent.id, r.read_at DESC, r.event_id DESC
                 )
@@ -101,8 +113,39 @@ class LineageRepository {
                 """)
                 .param("childId", childId)
                 .param("windowHours", windowHours)
-                .query(Candidate.class)
+                .query((row, n) -> new Candidate(row.getObject("artifact_id", UUID.class), row.getString("read_event_id"),
+                        row.getObject("read_at", OffsetDateTime.class), row.getBoolean("same_content"),
+                        row.getInt("shared_values"), List.of()))
                 .list();
+    }
+
+    /** Adds to each candidate how much of its content is also in the child. */
+    List<Candidate> compareContent(UUID childId, List<Candidate> candidates) {
+        List<ContentCodes> child = new ArrayList<>();
+        forEachCodes(List.of(childId), (id, codes) -> child.add(codes));
+        if (child.isEmpty()) {
+            return candidates; // a prompt, or a file without text
+        }
+        Map<UUID, List<Overlap>> overlaps = new HashMap<>();
+        forEachCodes(candidates.stream().map(Candidate::artifactId).toList(), (id, parent) ->
+                child.stream().filter(codes -> Overlap.isComparable(codes, parent)).forEach(codes ->
+                        overlaps.computeIfAbsent(id, key -> new ArrayList<>()).add(Overlap.between(codes, parent))));
+        return candidates.stream()
+                .map(c -> new Candidate(c.artifactId(), c.readEventId(), c.readAt(), c.sameContent(), c.sharedValues(),
+                        overlaps.getOrDefault(c.artifactId(), List.of())))
+                .toList();
+    }
+
+    /** Loads only a few rows at a time, because one person can have read thousands of files. */
+    private void forEachCodes(Collection<UUID> artifactIds, BiConsumer<UUID, ContentCodes> action) {
+        jdbc.sql("SELECT artifact_id, kind, key_id, divisor, codes FROM content_codes WHERE artifact_id = ANY(CAST(:ids AS uuid[]))")
+                .withFetchSize(20)
+                .param("ids", artifactIds.stream().map(UUID::toString).toArray(String[]::new))
+                .query(row -> {
+                    action.accept(row.getObject("artifact_id", UUID.class), new ContentCodes(
+                            Kind.valueOf(row.getString("kind")), row.getString("key_id"), row.getInt("divisor"),
+                            ContentCodes.fromBytes(row.getBytes("codes"))));
+                });
     }
 
     /**
@@ -157,13 +200,18 @@ class LineageRepository {
     }
 
     /**
-     * The artifacts this person created within the window after the read, but only those that have
-     * something in common with the file version that was read. The read cannot matter to the others, and
-     * a busy account may have thousands of them.
+     * The artifacts this person created within the window after the read, but only those that could come from the
+     * file version that was read. The read cannot matter to the others, and a busy account may have thousands of them.
      */
     List<UUID> findAffectedByRead(String readEventId) {
-        return jdbc.sql("""
-                SELECT c.id
+        record Later(UUID id, UUID parentId, boolean related) {}
+        List<Later> created = jdbc.sql("""
+                SELECT c.id, parent.id AS parent_id,
+                       (coalesce(c.sha256 = parent.sha256, false)
+                        OR EXISTS (SELECT 1
+                                   FROM fingerprints cf
+                                   JOIN fingerprints pf USING (data_type, fingerprint)
+                                   WHERE cf.artifact_id = c.id AND pf.artifact_id = parent.id)) AS related
                 FROM object_reads r
                 JOIN artifacts c ON c.person_id = r.person_id
                                 AND c.created_at BETWEEN r.read_at
@@ -179,16 +227,25 @@ class LineageRepository {
                     LIMIT 1) parent ON true
                 WHERE r.event_id = :readEventId
                   AND c.copy_source_bucket IS NULL
-                  AND (c.sha256 = parent.sha256
-                       OR EXISTS (SELECT 1
-                                  FROM fingerprints cf
-                                  JOIN fingerprints pf USING (data_type, fingerprint)
-                                  WHERE cf.artifact_id = c.id AND pf.artifact_id = parent.id))
                 """)
                 .param("readEventId", readEventId)
                 .param("windowHours", windowHours)
-                .query(UUID.class)
+                .query(Later.class)
                 .list();
+        Map<UUID, UUID> toCompare = created.stream().filter(c -> !c.related()).collect(toMap(Later::id, Later::parentId));
+        Map<UUID, List<ContentCodes>> parents = new HashMap<>();
+        forEachCodes(Set.copyOf(toCompare.values()), (id, codes) -> parents.computeIfAbsent(id, key -> new ArrayList<>()).add(codes));
+        Set<UUID> affected = created.stream().filter(Later::related).map(Later::id).collect(toCollection(LinkedHashSet::new));
+        if (!parents.isEmpty()) {
+            forEachCodes(toCompare.keySet(), (id, child) -> {
+                for (ContentCodes parent : parents.getOrDefault(toCompare.get(id), List.of())) {
+                    if (Overlap.isComparable(child, parent) && ParentSelector.isEnough(Overlap.between(child, parent))) {
+                        affected.add(id);
+                    }
+                }
+            });
+        }
+        return List.copyOf(affected);
     }
 
     /** Makes other workers wait before they calculate the link of this artifact. */
@@ -205,7 +262,7 @@ class LineageRepository {
                 .param("childId", childId)
                 .param("parentId", link.parentId())
                 .param("method", link.method().name())
-                .param("confidence", link.method().confidence)
+                .param("confidence", link.confidence().name())
                 .param("evidence", json.writeValueAsString(link.evidence()))
                 .update());
     }
@@ -254,25 +311,46 @@ class LineageRepository {
                 .param("ids", ids)
                 .query(Edge.class)
                 .list();
-        return new LineageGraph(artifactId, isPending(artifactId, ids), nodes, edges);
+        return new LineageGraph(artifactId, isPending(ids), nodes, edges);
     }
 
-    /** Whether a note is waiting for one of the shown items, or for a read by this person that nobody has looked at yet. */
-    private boolean isPending(UUID artifactId, List<UUID> shown) {
+    /**
+     * Whether a link may still be added to one of the shown items, because something is not handled yet: the item
+     * itself, a download by its creator before it, or a file that could be its source. That is one that the creator
+     * downloaded, or that it is a copy of. A new file first waits to be read, and gets its note when that is done.
+     */
+    private boolean isPending(List<UUID> shown) {
         return !shown.isEmpty() && jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM link_todo WHERE item_id IN (:shown))
-                    OR EXISTS (SELECT 1
-                               FROM link_todo t
-                               JOIN artifacts a USING (event_id)
-                               WHERE t.item_id IS NULL AND a.id IN (:shown))
+                WITH shown AS (SELECT * FROM artifacts WHERE id IN (:shown)),
+                new_file AS (
+                    SELECT bucket, object_key
+                    FROM artifacts
+                    WHERE scan_status = 'PENDING' AND next_scan_at IS NOT NULL
+                    UNION ALL
+                    SELECT f.bucket, f.object_key
+                    FROM link_todo t
+                    JOIN artifacts f USING (event_id)
+                    WHERE t.item_id IS NULL)
+                SELECT EXISTS (SELECT 1 FROM shown WHERE scan_status = 'PENDING')
+                    OR EXISTS (SELECT 1 FROM link_todo WHERE item_id IN (:shown))
+                    OR EXISTS (SELECT 1 FROM link_todo t JOIN shown USING (event_id) WHERE t.item_id IS NULL)
                     OR EXISTS (SELECT 1
                                FROM link_todo t
                                JOIN object_reads r USING (event_id)
-                               JOIN artifacts a ON a.person_id = r.person_id
-                               WHERE t.item_id IS NULL AND a.id = :artifactId)
+                               JOIN shown ON shown.person_id = r.person_id
+                                         AND r.read_at BETWEEN shown.created_at - make_interval(hours => :windowHours) AND shown.created_at
+                               WHERE t.item_id IS NULL)
+                    OR EXISTS (SELECT 1
+                               FROM new_file
+                               JOIN object_reads r USING (bucket, object_key)
+                               JOIN shown ON shown.person_id = r.person_id
+                                         AND r.read_at BETWEEN shown.created_at - make_interval(hours => :windowHours) AND shown.created_at)
+                    OR EXISTS (SELECT 1
+                               FROM new_file
+                               JOIN shown ON shown.copy_source_bucket = new_file.bucket AND shown.copy_source_key = new_file.object_key)
                 """)
                 .param("shown", shown)
-                .param("artifactId", artifactId)
+                .param("windowHours", windowHours)
                 .query(Boolean.class)
                 .single();
     }

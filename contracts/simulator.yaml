@@ -10,8 +10,10 @@ info:
 paths:
   /sim/uploads:
     post:
-      description: Creates a file with `count` freshly generated, distinct PANs. Uploading to the same key again creates a new version.
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, bucket, key, count], properties: { person: { $ref: "#/components/schemas/Person" }, bucket: { $ref: "#/components/schemas/Bucket" }, key: { $ref: "#/components/schemas/Key" }, count: { type: integer, minimum: 0, maximum: 1000 } } } } } }
+      description: |
+        Creates a file with `count` freshly generated, distinct PANs, or with the content of `sample`. Exactly one of the two.
+        policy-edited.pdf is policy.docx after a few edits, saved as a PDF. Uploading to the same key again creates a new version.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [person, bucket, key], properties: { person: { $ref: "#/components/schemas/Person" }, bucket: { $ref: "#/components/schemas/Bucket" }, key: { $ref: "#/components/schemas/Key" }, count: { type: integer, minimum: 0, maximum: 1000 }, sample: { type: string, enum: [policy.docx, policy-edited.pdf] } } } } } }
       responses: { "200": { $ref: "#/components/responses/Step" } }
   /sim/copies:
     post:
@@ -52,7 +54,7 @@ components:
   schemas:
     Person: { type: string, enum: [xena, yash, rahul] }
     Bucket: { type: string, enum: [prod-data, team-data, public-site] }
-    Key: { type: string, pattern: "^play-[a-z0-9]{1,12}/[A-Za-z0-9][A-Za-z0-9._-]{0,60}[.](csv|txt)$", description: "Every key starts with its own play- folder, so demos never touch other files" }
+    Key: { type: string, pattern: "^play-[a-z0-9]{1,12}/[A-Za-z0-9][A-Za-z0-9._-]{0,60}[.](csv|txt|docx|pdf)$", description: "Every key starts with its own play- folder, so demos never touch other files" }
     Object: { type: object, required: [bucket, key], properties: { bucket: { $ref: "#/components/schemas/Bucket" }, key: { $ref: "#/components/schemas/Key" } } }
     Step:
       type: object

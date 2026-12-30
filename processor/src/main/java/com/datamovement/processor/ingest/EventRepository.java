@@ -2,30 +2,35 @@ package com.datamovement.processor.ingest;
 
 import com.datamovement.processor.ingest.ActivityEvent.ObjectRef;
 import com.datamovement.processor.TrackerProperties;
+import com.datamovement.processor.scan.ContentCodes;
 import com.datamovement.processor.scan.Finding;
 import com.datamovement.processor.scan.ScanResult;
+import com.datamovement.processor.scan.ScanStatus;
 import java.sql.Types;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Writes events, artifacts and reads. */
 @Repository
 public class EventRepository {
 
     private static final ObjectRef NONE = new ObjectRef(null, null, null);
+    private static final int CLAIM_SECONDS = 30;
 
-    /** A file whose content could not be fetched yet. */
-    record FailedScan(UUID id, String eventId, String bucket, String objectKey, String versionId) {}
+    /** A file that is not read yet. The reads are the attempts that did not end with a failed download, with this one. */
+    record DueScan(UUID id, String eventId, String bucket, String objectKey, String versionId, int reads) {}
 
     private final JdbcClient jdbc;
     private final int scanRetrySeconds;
 
     public EventRepository(JdbcClient jdbc, TrackerProperties properties) {
         this.jdbc = jdbc;
-        this.scanRetrySeconds = properties.scanRetrySeconds();
+        this.scanRetrySeconds = properties.scan().retrySeconds();
     }
 
     /**
@@ -68,18 +73,20 @@ public class EventRepository {
                 .update();
     }
 
-    /** Stores the artifact with its findings. Empty if another event already created this file version. */
+    /**
+     * Stores a prompt with its findings, or a file that still has to be scanned. Empty if another event already
+     * created this file version.
+     */
     Optional<UUID> insertArtifact(ActivityEvent event, String personId, ScanResult scan) {
         UUID id = UUID.randomUUID();
         ObjectRef file = event.resource() == null ? NONE : event.resource();
         ObjectRef source = event.copySource() == null ? NONE : event.copySource();
         int inserted = jdbc.sql("""
                 INSERT INTO artifacts (id, kind, event_id, person_id, created_at, bucket, object_key, version_id,
-                                       copy_source_bucket, copy_source_key, copy_source_version, sha256, scan_status,
-                                       next_scan_at)
+                                       copy_source_bucket, copy_source_key, copy_source_version, scan_status, next_scan_at)
                 VALUES (:id, :kind, :eventId, :personId, :createdAt, :bucket, :key, :versionId,
-                        :sourceBucket, :sourceKey, :sourceVersion, :sha256, :scanStatus,
-                        CASE WHEN :scanStatus = 'FAILED' THEN now() + make_interval(secs => :retrySeconds) END)
+                        :sourceBucket, :sourceKey, :sourceVersion, :scanStatus,
+                        CASE WHEN :scanStatus = 'PENDING' THEN now() END)
                 ON CONFLICT (bucket, object_key, version_id) DO NOTHING
                 """)
                 .param("id", id)
@@ -93,9 +100,7 @@ public class EventRepository {
                 .param("sourceBucket", source.bucket())
                 .param("sourceKey", source.key())
                 .param("sourceVersion", source.versionId())
-                .param("sha256", scan.sha256())
                 .param("scanStatus", scan.status().name())
-                .param("retrySeconds", scanRetrySeconds)
                 .update();
         if (inserted == 0) {
             return Optional.empty();
@@ -105,40 +110,91 @@ public class EventRepository {
     }
 
     /**
-     * Picks a failed scan that is due and schedules its next attempt: the wait doubles each time, up to
-     * an hour, and it never gives up. SKIP LOCKED lets several instances work without picking the same file.
+     * Picks a file that nobody has read yet, or whose next attempt is due. Those that failed before come last, because
+     * they may take long to fail again. SKIP LOCKED lets several workers pick different files. The
+     * claim is short, and must be extended while the work goes on. So if the worker dies, another one takes over soon.
      */
-    Optional<FailedScan> claimFailedScan() {
+    @Transactional
+    Optional<DueScan> claimScan() {
+        // Do not wait until the claim is on the disk. If Postgres crashes and forgets it, the file is just read again.
+        jdbc.sql("SET LOCAL synchronous_commit = off").update();
         return jdbc.sql("""
                 UPDATE artifacts
-                SET scan_retries = scan_retries + 1,
-                    next_scan_at = now() + make_interval(
-                        secs => least(3600, :retrySeconds * power(2, least(scan_retries + 1, 20))))
+                SET scan_attempts = scan_attempts + 1, next_scan_at = now() + make_interval(secs => :claim)
                 WHERE id = (SELECT id FROM artifacts
-                            WHERE scan_status = 'FAILED' AND next_scan_at <= now()
-                            ORDER BY next_scan_at LIMIT 1
+                            WHERE next_scan_at <= now()
+                            ORDER BY (scan_status = 'FAILED'), next_scan_at LIMIT 1
                             FOR UPDATE SKIP LOCKED)
-                RETURNING id, event_id, bucket, object_key, version_id
+                RETURNING id, event_id, bucket, object_key, version_id, scan_attempts - failed_fetches AS reads
                 """)
-                .param("retrySeconds", scanRetrySeconds)
-                .query(FailedScan.class)
+                .param("claim", CLAIM_SECONDS)
+                .query(DueScan.class)
                 .optional();
     }
 
-    /** Returns false if the file is no longer waiting for a scan. */
+    void extendClaims(Collection<UUID> ids) {
+        jdbc.sql("""
+                UPDATE artifacts SET next_scan_at = now() + make_interval(secs => :claim)
+                WHERE id IN (:ids) AND next_scan_at IS NOT NULL
+                """)
+                .param("claim", CLAIM_SECONDS)
+                .param("ids", ids)
+                .update();
+    }
+
+    /**
+     * Stores the result. Returns false if it tells nothing new: another worker was faster, or the file failed once
+     * more. Then the wait before the next attempt doubles, up to an hour, but it never gives up.
+     */
     boolean updateScan(UUID id, ScanResult scan) {
+        if (scan.status() == ScanStatus.FAILED) {
+            return jdbc.sql("""
+                    UPDATE artifacts a
+                    SET scan_status = 'FAILED',
+                        sha256 = coalesce(:sha256, a.sha256),
+                        failed_fetches = a.failed_fetches + CASE WHEN CAST(:sha256 AS text) IS NULL THEN 1 ELSE 0 END,
+                        next_scan_at = now() + make_interval(
+                            secs => least(3600, :retrySeconds * power(2, least(a.scan_attempts - 1, 20))))
+                    FROM (SELECT id, scan_status, sha256 FROM artifacts WHERE id = :id FOR UPDATE) before
+                    WHERE a.id = before.id AND before.scan_status IN ('PENDING', 'FAILED')
+                    RETURNING before.scan_status = 'PENDING' OR a.sha256 IS DISTINCT FROM before.sha256
+                    """)
+                    .param("sha256", scan.sha256(), Types.VARCHAR)
+                    .param("id", id)
+                    .param("retrySeconds", scanRetrySeconds)
+                    .query(Boolean.class).optional().orElse(false);
+        }
         int updated = jdbc.sql("""
-                UPDATE artifacts SET sha256 = :sha256, scan_status = :scanStatus, next_scan_at = NULL
-                WHERE id = :id AND scan_status = 'FAILED'
+                UPDATE artifacts
+                SET scan_status = :scanStatus, scan_reason = :reason, sha256 = :sha256, media_type = :mediaType,
+                    next_scan_at = NULL
+                WHERE id = :id AND scan_status IN ('PENDING', 'FAILED')
                 """)
                 .param("id", id)
-                .param("sha256", scan.sha256())
                 .param("scanStatus", scan.status().name())
+                .param("reason", scan.reason() == null ? null : scan.reason().name())
+                .param("sha256", scan.sha256())
+                .param("mediaType", scan.mediaType())
                 .update();
         if (updated == 1) {
             scan.findings().forEach(finding -> insertFinding(id, finding));
+            scan.codes().forEach(codes -> insertCodes(id, codes));
         }
         return updated == 1;
+    }
+
+    private void insertCodes(UUID artifactId, ContentCodes codes) {
+        jdbc.sql("""
+                INSERT INTO content_codes (artifact_id, kind, key_id, divisor, codes)
+                VALUES (:artifactId, :kind, :keyId, :divisor, :codes)
+                ON CONFLICT DO NOTHING
+                """)
+                .param("artifactId", artifactId)
+                .param("kind", codes.kind().name())
+                .param("keyId", codes.keyId())
+                .param("divisor", codes.divisor())
+                .param("codes", codes.toBytes())
+                .update();
     }
 
     private void insertFinding(UUID artifactId, Finding finding) {

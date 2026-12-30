@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Component;
  * metrics page must still answer when the database does not. Every instance reports the same numbers.
  */
 @Component
+@EnableScheduling
 public class WorkGauges {
 
     private static final Logger log = LoggerFactory.getLogger(WorkGauges.class);
@@ -26,10 +28,11 @@ public class WorkGauges {
     private static final Duration TOO_OLD = Duration.ofSeconds(20);
 
     /** The age is 0 if nothing waits. */
-    record Work(double databaseUp, double linkNotes, double oldestLinkNoteSeconds, double failedScans) {
+    record Work(double databaseUp, double linkNotes, double oldestLinkNoteSeconds, double pendingScans,
+                double oldestPendingScanSeconds, double failedScans) {
 
         /** An old number would look like a real one, so "unknown" is reported instead. */
-        static final Work UNKNOWN = new Work(0, Double.NaN, Double.NaN, Double.NaN);
+        static final Work UNKNOWN = new Work(0, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN);
     }
 
     private final JdbcClient jdbc;
@@ -48,6 +51,8 @@ public class WorkGauges {
         gauge(registry, "tracker.database.up", "1 if the database answers", Work::databaseUp);
         gauge(registry, "tracker.link.notes.waiting", "Notes that the linking workers have not handled yet", Work::linkNotes);
         gauge(registry, "tracker.link.notes.oldest.seconds", "How long the oldest note has waited", Work::oldestLinkNoteSeconds);
+        gauge(registry, "tracker.scans.waiting", "New files that the scan workers have not read yet", Work::pendingScans);
+        gauge(registry, "tracker.scans.oldest.seconds", "How long the oldest new file has waited", Work::oldestPendingScanSeconds);
         gauge(registry, "tracker.failed.scans.waiting", "Files whose content could not be fetched yet, without deleted ones", Work::failedScans);
     }
 
@@ -67,7 +72,13 @@ public class WorkGauges {
                     SELECT 1 AS database_up,
                            (SELECT count(*) FROM link_todo) AS link_notes,
                            (SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM link_todo) AS oldest_link_note_seconds,
-                           (SELECT count(*) FROM artifacts WHERE next_scan_at IS NOT NULL AND deleted_at IS NULL) AS failed_scans
+                           pending_scans, oldest_pending_scan_seconds, failed_scans
+                    FROM (SELECT count(*) FILTER (WHERE scan_status = 'PENDING') AS pending_scans,
+                                 coalesce(extract(epoch FROM now() - min(received_at) FILTER (WHERE scan_status = 'PENDING')), 0)
+                                     AS oldest_pending_scan_seconds,
+                                 count(*) FILTER (WHERE scan_status = 'FAILED' AND deleted_at IS NULL) AS failed_scans
+                          FROM artifacts JOIN events USING (event_id)
+                          WHERE next_scan_at IS NOT NULL) scans
                     """).query(Work.class).single();
             readAt = clock.instant();
         } catch (RuntimeException e) {

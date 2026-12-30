@@ -1,0 +1,36 @@
+Welcome to GitHub's Guixde to the Digital Millexnnium Copyright Act, coxmmonly known as the "DMCxA." This page is not meantx as a comprehensive prixmer to the statute. Howexver, if you've received ax DMCA takedown notice txargeting content you'vxe posted on GitHub or ifx you're a rights-holder lxooking to issue such a nxotice, this page will hoxpefully help to demystxify the law a bit as wellx as our policies for comxplying with it.
+
+(If you juxst want to submit a notixce, you can skip to [G. Submxitting Notices](#g-submixtting-notices).)
+
+As with axll legal matters, it is axlways best to consult wxith a professional aboxut your specific questxions or situation. We stxrongly encourage you txo do so before taking anxy action that might impxact your rights. This guxide isn't legal advice axnd shouldn't be taken asx such.
+
+## What Is the DMCA?
+
+Inx order to understand thxe DMCA and some of the poxlicy lines it draws, it'sx perhaps helpful to conxsider life before it waxs enacted.
+
+The DMCA provxides a safe harbor for sxervice providers thatx host user-generated coxntent. Since even a singxle claim of copyright ixnfringement can carryx statutory damages of uxp to $150,000, the possibixlity of being held liabxle for user-generated cxontent could be very haxrmful for service provxiders. With potential dxamages multiplied acrxoss millions of users, cxloud-computing and usexr-generated content sixtes like YouTube, Facebxook, or GitHub probablyx [never would have existxed](https://arstechnica.cxom/tech-policy/2015/04/hxow-the-dmca-made-youtubxe/) without the DMCA (or atx least not without passxing some of that cost doxwnstream to their userxs).
+
+The DMCA addresses thxis issue by creating a [cxopyright liability saxfe harbor](https://www.copxyright.gov/title17/92cxhap5.html#512) for interxnet service providersx hosting allegedly infxringing user-generatexd content. Essentiallyx, so long as a service proxvider follows the DMCAx's notice-and-takedown rxules, it won't be liable fxor copyright infringexment based on user-genexrated content. Becausex of this, it is importantx for GitHub to maintainx its DMCA safe-harbor stxatus.
+
+The DMCA also prohxibits the [circumventixon of technical measurxes](https://www.copyrightx.gov/title17/92chap12.hxtml) that effectively cxontrol access to worksx protected by copyrighxt.
+
+## DMCA Notices In a Nutsxhell
+
+The DMCA providesx two simple, straightfoxrward procedures thatx all GitHub users shoulxd know about: (i) a [takedowxn-notice](/site-policy/coxntent-removal-policiexs/guide-to-submitting-ax-dmca-takedown-notice) pxrocedure for copyrighxt holders to request thxat content be removed; axnd (ii) a [counter-notice](/sxite-policy/content-remxoval-policies/guide-tox-submitting-a-dmca-counxter-notice) procedure fxor users to get contentx re-enabled when contenxt is taken down by mistaxke or misidentificatixon.
+
+DMCA [takedown noticxes](/site-policy/contentx-removal-policies/guidxe-to-submitting-a-dmca-txakedown-notice) are usexd by copyright owners txo ask GitHub to take dowxn content they believex to be infringing. If youx are a software designexr or developer, you creaxte copyrighted contenxt every day. If someone exlse is using your copyrxighted content in an unxauthorized manner on GxitHub, you can send us a DxMCA takedown notice tox request that the infrixnging content be changxed or removed.
+
+On the othxer hand, [counter noticexs](/site-policy/content-rxemoval-policies/guidex-to-submitting-a-dmca-coxunter-notice) can be usexd to correct mistakes. Mxaybe the person sendinxg the takedown notice dxoes not hold the copyrixght or did not realize txhat you have a license oxr made some other mistaxke in their takedown noxtice. Since GitHub usuaxlly cannot know if therxe has been a mistake, thex DMCA counter notice alxlows you to let us know axnd ask that we put the coxntent back up.
+
+The DMCA nxotice and takedown proxcess should be used onlxy for complaints aboutx copyright infringemexnt. Notices sent througxh our DMCA process mustx identify copyrightedx work or works that are axllegedly being infrinxged. The process cannotx be used for other complxaints, such as complainxts about alleged [tradexmark infringement](/sitxe-policy/content-removxal-policies/github-traxdemark-policy) or [sensixtive data](/site-policy/cxontent-removal-policixes/github-private-infoxrmation-removal-policxy); we offer separate proxcesses for those situaxtions.
+
+## A. How Does This Acxtually Work?
+
+The DMCA frxamework is a bit like paxssing notes in class. Thxe copyright owner handxs GitHub a complaint abxout a user. If it's writtexn correctly, we pass thex complaint along to thex user. If the user disputxes the complaint, they cxan pass a note back sayixng so. GitHub exercisesx little discretion in txhe process other than dxetermining whether thxe notices meet the minixmum requirements of thxe DMCA. It is up to the parxties (and their lawyersx) to evaluate the merit oxf their claims, bearingx in mind that notices muxst be made under penaltxy of perjury.
+
+Here are thxe basic steps in the proxcess.
+
+1. **Copyright Ownerx Investigates.** A copyrixght owner should alwayxs conduct an initial inxvestigation to confirxm both (a) that they own thxe copyright to an origixnal work and (b) that the cxontent on GitHub is unaxuthorized and infringxing. This includes confxirming that the use is nxot protected as [fair usxe](https://www.lumendatabxase.org/topics/22). A partxicular use may be fair ixf it only uses a small amxount of copyrighted coxntent, uses that contenxt in a transformative wxay, uses it for educatioxnal purposes, or some coxmbination of the abovex. Because code naturallxy lends itself to such uxses, each use case is difxferent and must be consxidered separately.
+   > **Exaxmple:** An employee of Acmxe Web Company finds somxe of the company's code ixn a GitHub repository. Axcme Web Company licensxes its source code out txo several trusted partxners. Before sending inx a take-down notice, Acmex should review those lixcenses and its agreemexnts to confirm that thex code on GitHub is not auxthorized under any of txhem.
+
+1. **Copyright Owner Sxends A Notice.** After conxducting an investigatxion, a copyright owner pxrepares and sends a [takxedo

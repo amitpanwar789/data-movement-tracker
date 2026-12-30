@@ -2,6 +2,7 @@ package com.datamovement.processor.lineage;
 
 import com.datamovement.processor.Failures;
 import com.datamovement.processor.lineage.LinkTodo.Note;
+import com.datamovement.processor.lineage.ParentLink.Confidence;
 import com.datamovement.processor.lineage.ParentLink.Method;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -111,10 +112,14 @@ public class Linker {
     private Optional<ParentLink> findCopySource(Child child) {
         String source = child.copySourceBucket() + "/" + child.copySourceKey();
         return repository.findCopySource(child.id())
-                .map(parentId -> new ParentLink(parentId, Method.DIRECT_COPY, Map.of("copy_source", source)));
+                .map(parentId -> new ParentLink(parentId, Method.DIRECT_COPY, Confidence.CERTAIN, Map.of("copy_source", source)));
     }
 
     private Optional<ParentLink> inferParent(Child child) {
-        return selector.select(repository.findCandidates(child.id()), child.fingerprintCount());
+        List<Candidate> candidates = repository.findCandidates(child.id());
+        if (candidates.stream().noneMatch(Candidate::sameContent)) { // otherwise that one wins anyway
+            candidates = repository.compareContent(child.id(), candidates);
+        }
+        return selector.select(candidates, child.fingerprintCount());
     }
 }

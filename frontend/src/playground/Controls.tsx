@@ -1,7 +1,7 @@
 // What the user sets before a step, with the rule that will apply to it.
 import type { Decision } from '../api/types'
 import { CONFIDENCE_TEXT, countText, policyText } from '../ui/text'
-import { MIN_SHARED, type Prediction } from './rules'
+import { MIN_SHARED, POSSIBLE, PROBABLE, type Prediction } from './rules'
 import { EDIT_FILE_PANS } from './scenarios'
 import type { ScenarioRun } from './useScenario'
 
@@ -14,12 +14,10 @@ function Slider({ label, max, value, onChange }: { label: string; max: number; v
   )
 }
 
-const CONFIDENCE = { SAME_CONTENT: CONFIDENCE_TEXT.HIGH, PII_OVERLAP: CONFIDENCE_TEXT.PROBABLE }
-
-function LinkPrediction({ prediction: { link, reason } }: { prediction: Prediction }) {
+function LinkPrediction({ prediction: { confidence, reason } }: { prediction: Prediction }) {
   return (
     <p>
-      <strong>{link ? `Should be linked, confidence ${CONFIDENCE[link].toLowerCase()}.` : 'Should not be linked.'}</strong> {reason}
+      <strong>{confidence ? `Should be linked, confidence ${CONFIDENCE_TEXT[confidence].toLowerCase()}.` : 'Should not be linked.'}</strong> {reason}
     </p>
   )
 }
@@ -27,12 +25,13 @@ function LinkPrediction({ prediction: { link, reason } }: { prediction: Predicti
 export function EditControls({ run: { inputs, change, prediction } }: { run: ScenarioRun }) {
   return (
     <>
-      <Slider label={`Values kept from the original ${EDIT_FILE_PANS}`} max={EDIT_FILE_PANS} value={inputs.keep} onChange={(keep) => change({ keep })} />
-      <Slider label="New values added" max={200} value={inputs.add} onChange={(add) => change({ add })} />
+      <Slider label={`Rows kept from the original ${EDIT_FILE_PANS}`} max={EDIT_FILE_PANS} value={inputs.keep} onChange={(keep) => change({ keep })} />
+      <Slider label="New rows added" max={200} value={inputs.add} onChange={(add) => change({ add })} />
       <div className="play-rule" role="group" aria-label="Prediction">
         <LinkPrediction prediction={prediction} />
         <p className="muted">
-          The rule: the same hash is a link with high confidence. Otherwise at least {MIN_SHARED} shared PANs must make up at least half of the new file.
+          The rule: the same hash is a link with high confidence. Otherwise the share of known content decides: {100 * PROBABLE}% is probable, {100 * POSSIBLE}% is
+          possible. At least {MIN_SHARED} known PANs that make up half of all its PANs are also probable.
         </p>
       </div>
     </>

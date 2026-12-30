@@ -36,6 +36,7 @@ public class AlertService {
         jdbc.sql("""
                 INSERT INTO alerts (id, policy_id, event_id, artifact_id, severity, action_taken)
                 VALUES (:id, :policyId, :eventId, :artifactId, :severity, :action)
+                ON CONFLICT (policy_id, event_id) DO NOTHING -- a file can be scanned again, for example after an upgrade
                 """)
                 .param("id", UUID.randomUUID())
                 .param("policyId", policyId)

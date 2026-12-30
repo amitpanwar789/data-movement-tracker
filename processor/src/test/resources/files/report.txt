@@ -1,0 +1,13 @@
+Customer data policy
+
+This policy explains how our offices store, share and delete customer data. It applies to every employee, and to every partner who works with our systems.
+
+Storage. Customer data is stored in the Mumbai office and checked every month. A second copy is kept in the Pune data centre. Only the finance team and the support team may open these folders, and every access is written to a log. Laptops must be encrypted, and no customer file may stay on a laptop for longer than two working days.
+
+Sharing. Every export must be approved by the head of finance. A copy of each approval is kept for seven years. Files may be sent to a partner only through the secure portal, never by e-mail. The partner must delete the file after thirty days and confirm this in writing.
+
+Deletion. When a customer closes an account, all personal details are removed within ninety days. Invoices are an exception, because the tax office can ask for them for eight years. The support team checks the list of closed accounts on the first Monday of each month.
+
+Incidents. If a file was sent to the wrong person, tell the security team within one hour. Do not try to solve the problem alone, and do not delete any messages. The security team decides who must be informed, and writes a short report within five days.
+
+Training. New employees read this policy in their first week. Everybody repeats the online course once a year. Questions about this policy go to the security team.

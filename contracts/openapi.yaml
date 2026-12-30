@@ -110,9 +110,19 @@ components:
         received_at: { type: string, format: date-time }
         artifact_id: { type: string, format: uuid, nullable: true, description: "The file version or prompt this event created; null for reads and deletes" }
         payload: { $ref: "#/components/schemas/Payload" }
+    ScanStatus:
+      type: string
+      enum: [PENDING, SCANNED, HASH_ONLY, FAILED]
+      description: >
+        PENDING: not read yet. SCANNED: the text was read, so it is checked for personal data and can be compared with other
+        files. HASH_ONLY: only an unchanged copy can be recognised. FAILED: could not be fetched or read, and will be tried again.
+    ScanReason:
+      type: string
+      enum: [EMPTY, NO_TEXT, LOCKED, DAMAGED, TOO_LARGE, TOO_SLOW]
+      description: Why the text of a file is not known. NO_TEXT is a type without text, such as an image, or a scanned document
     Artifact:
       type: object
-      required: [id, kind, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, deleted_at, findings]
+      required: [id, kind, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, scan_reason, media_type, deleted_at, findings]
       properties:
         id: { type: string, format: uuid }
         kind: { type: string, enum: [S3_OBJECT, PROMPT] }
@@ -124,12 +134,14 @@ components:
         bucket_label: { nullable: true, allOf: [{ $ref: "#/components/schemas/BucketLabel" }], description: "From buckets.yaml, private if not listed there; null for a prompt" }
         key: { type: string, nullable: true }
         version_id: { type: string, nullable: true }
-        scan_status: { type: string, enum: [SCANNED, SKIPPED, FAILED] }
+        scan_status: { $ref: "#/components/schemas/ScanStatus" }
+        scan_reason: { nullable: true, allOf: [{ $ref: "#/components/schemas/ScanReason" }], description: Only for HASH_ONLY }
+        media_type: { type: string, nullable: true, description: "Found from the content, not from the name. Null for a prompt, and while it is not known" }
         deleted_at: { type: string, format: date-time, nullable: true }
         findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
     File:
       type: object
-      required: [id, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, deleted_at, findings, versions, moved_to]
+      required: [id, label, event_id, person_id, created_at, bucket, bucket_label, key, version_id, scan_status, scan_reason, media_type, deleted_at, findings, versions, moved_to]
       properties:
         id: { type: string, format: uuid, description: "Artifact ID of the newest version" }
         label: { type: string, description: bucket/key }
@@ -140,7 +152,9 @@ components:
         bucket_label: { $ref: "#/components/schemas/BucketLabel" }
         key: { type: string }
         version_id: { type: string }
-        scan_status: { type: string, enum: [SCANNED, SKIPPED, FAILED] }
+        scan_status: { $ref: "#/components/schemas/ScanStatus" }
+        scan_reason: { nullable: true, allOf: [{ $ref: "#/components/schemas/ScanReason" }], description: Only for HASH_ONLY }
+        media_type: { type: string, nullable: true, description: "Found from the content, not from the name. Null for a prompt, and while it is not known" }
         deleted_at: { type: string, format: date-time, nullable: true }
         findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
         versions: { type: integer, description: Number of stored versions of this file }
@@ -177,11 +191,19 @@ components:
         severity: { $ref: "#/components/schemas/Severity" }
     Evidence:
       type: object
-      description: DIRECT_COPY has only copy_source. The others have the read, and PII_OVERLAP also has the three counts.
+      description: >
+        DIRECT_COPY has only copy_source. The others have the read. SIMILAR_CONTENT also has what was compared, and PII_OVERLAP
+        the three counts of personal data.
       properties:
         copy_source: { type: string }
         read_event_id: { type: string }
         read_at: { type: string, format: date-time }
+        compared: { type: string, enum: [TEXT, TABLE], description: "TEXT: groups of 20 characters. TABLE: pairs of values from the same row" }
+        shared_pieces: { type: integer, description: Pieces that both files have. For large files a sample is compared }
+        new_pieces: { type: integer }
+        old_pieces: { type: integer }
+        share_of_new: { type: number, description: "shared_pieces / new_pieces: how much of the new file is known" }
+        share_of_old: { type: number, description: "shared_pieces / old_pieces: how much of the source was taken" }
         shared_values: { type: integer }
         child_values: { type: integer }
         containment: { type: number, description: shared_values / child_values }
@@ -190,11 +212,11 @@ components:
       required: [artifact_id, pending, nodes, edges]
       properties:
         artifact_id: { type: string, format: uuid }
-        pending: { type: boolean, description: "Links are added shortly after an event is stored. True while one may still be added, for an item shown here or for a read by the same person" }
+        pending: { type: boolean, description: "Files are read, and links are added, shortly after an event is stored. True while a link may still be added to an item shown here" }
         nodes:
           type: array
           description: Includes the artifact itself, oldest first
           items: { type: object, required: [id, kind, label, person_id, created_at], properties: { id: { type: string }, kind: { type: string, enum: [S3_OBJECT, PROMPT] }, label: { type: string }, person_id: { type: string }, created_at: { type: string, format: date-time } } }
         edges:
           type: array
-          items: { type: object, required: [parent_id, child_id, method, confidence, evidence], properties: { parent_id: { type: string }, child_id: { type: string }, method: { type: string, enum: [DIRECT_COPY, SAME_CONTENT, PII_OVERLAP] }, confidence: { type: string, enum: [CERTAIN, HIGH, PROBABLE] }, evidence: { $ref: "#/components/schemas/Evidence" } } }
+          items: { type: object, required: [parent_id, child_id, method, confidence, evidence], properties: { parent_id: { type: string }, child_id: { type: string }, method: { type: string, enum: [DIRECT_COPY, SAME_CONTENT, SIMILAR_CONTENT, PII_OVERLAP] }, confidence: { type: string, enum: [CERTAIN, HIGH, PROBABLE, POSSIBLE] }, evidence: { $ref: "#/components/schemas/Evidence" } } }

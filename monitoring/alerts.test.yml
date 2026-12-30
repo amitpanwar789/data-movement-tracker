@@ -19,6 +19,7 @@ tests:
       - { series: 'kafka_consumergroup_current_offset{consumergroup="processor", topic="activity.v1", partition="1"}', values: -1x400 }
       - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="0"}', values: 3x400 }
       - { series: tracker_link_notes_oldest_seconds, values: 30x400 }
+      - { series: tracker_scans_oldest_seconds, values: 30x400 }
       - { series: tracker_failed_scans_waiting, values: 0x400 }
       # Kafka was away for a moment.
       - { series: 'connector_poll_failures_total{instance="c"}', values: 0x200 3x200 }
@@ -176,6 +177,7 @@ tests:
       - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="0"}', values: 0x10 1x200 }
       - { series: 'kafka_topic_partition_current_offset{topic="activity.v1.dlq", partition="1"}', values: 0x210 }
       - { series: tracker_link_notes_oldest_seconds, values: 0+5x60 0x150 }
+      - { series: tracker_scans_oldest_seconds, values: 0+5x60 0x150 }
       - { series: tracker_failed_scans_waiting, values: 0x10 2x50 0x150 }
       - { series: 'connector_poll_failures_total{instance="c"}', values: 0x10 0+2x50 100x150 }
       - { series: 'connector_files_total{result="malformed"}', values: 0x210 }
@@ -194,6 +196,7 @@ tests:
         exp_samples:
           - { labels: '{alertname="NewDeadLetter"}', value: 1 }
           - { labels: '{alertname="LinkingBehind"}', value: 1 }
+          - { labels: '{alertname="ScanningBehind"}', value: 1 }
           - { labels: '{alertname="FilesCannotBeScanned"}', value: 1 }
           - { labels: '{alertname="ConnectorStuck"}', value: 1 }
           - { labels: '{alertname="LogsNotUnderstood"}', value: 1 }

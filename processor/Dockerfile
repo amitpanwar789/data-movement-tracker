@@ -4,12 +4,14 @@ COPY pom.xml .
 RUN mvn -q -B dependency:go-offline
 COPY src src
 RUN mvn -q -B package -DskipTests
+# With the libraries next to the jar, and not packed inside it, the service can start its reader processes from the same files.
+RUN java -Djarmode=tools -jar target/processor.jar extract --destination /app
 
 # Not the Alpine variant: the Go services compress Kafka messages with Snappy, and Java's Snappy library needs glibc.
 FROM eclipse-temurin:21-jre
 RUN useradd --system --no-create-home app
 USER app
-COPY --from=build /src/target/processor.jar /app/processor.jar
+COPY --from=build /app /app
 EXPOSE 8080
-# Java would use only a quarter of the memory. Four very large files at once need about 1 GB of it.
+# Java would use only a quarter of the memory. The rest is for the reader processes.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/processor.jar"]

@@ -388,7 +388,7 @@
    "id": 7,
    "type": "stat",
    "title": "Files not scanned",
-   "description": "Files whose content could not be fetched yet.",
+   "description": "Files that could not be fetched or read yet.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -842,7 +842,7 @@
   {
    "id": 13,
    "type": "row",
-   "title": "Linking",
+   "title": "Reading files",
    "collapsed": false,
    "gridPos": {
     "x": 0,
@@ -855,6 +855,331 @@
   {
    "id": 14,
    "type": "timeseries",
+   "title": "Files read per second",
+   "description": "Images, locked and very large files are compared only as a whole.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(tracker_scan_seconds_count{status=\"SCANNED\"}[$__rate_interval]))",
+     "legendFormat": "text read",
+     "range": true,
+     "instant": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(tracker_scan_seconds_count{status=\"HASH_ONLY\"}[$__rate_interval]))",
+     "legendFormat": "only the whole file",
+     "range": true,
+     "instant": false
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(tracker_scan_seconds_count{status=\"FAILED\"}[$__rate_interval]))",
+     "legendFormat": "failed",
+     "range": true,
+     "instant": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisBorderShow": false,
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "text read"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#338ced"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "only the whole file"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#00a888"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failed"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#eb6263"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom",
+     "calcs": []
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 15,
+   "type": "timeseries",
+   "title": "Files waiting",
+   "description": "Alerts and links appear only after a file was read.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max(tracker_scans_waiting)",
+     "legendFormat": "new",
+     "range": true,
+     "instant": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max(tracker_failed_scans_waiting)",
+     "legendFormat": "failed, will be tried again",
+     "range": true,
+     "instant": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisBorderShow": false,
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "new"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#338ced"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failed, will be tried again"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#eb6263"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "showLegend": true,
+     "displayMode": "list",
+     "placement": "bottom",
+     "calcs": []
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Age of the oldest new file",
+   "description": "Growing without end: more files arrive than the scan workers can read.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 21,
+    "w": 8,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max(tracker_scans_oldest_seconds)",
+     "legendFormat": "age",
+     "range": true,
+     "instant": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "color": {
+      "mode": "palette-classic"
+     },
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisBorderShow": false,
+      "stacking": {
+       "mode": "none",
+       "group": "A"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "age"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#338ced"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "showLegend": false,
+     "displayMode": "list",
+     "placement": "bottom",
+     "calcs": []
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "type": "row",
+   "title": "Linking",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 29,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 18,
+   "type": "timeseries",
    "title": "Notes handled per second",
    "description": "Each note is one calculation of where something came from.",
    "datasource": {
@@ -863,7 +1188,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 21,
+    "y": 30,
     "w": 8,
     "h": 8
    },
@@ -957,7 +1282,7 @@
    }
   },
   {
-   "id": 15,
+   "id": 19,
    "type": "timeseries",
    "title": "Notes waiting",
    "description": "Links appear only when their note is handled.",
@@ -967,7 +1292,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 21,
+    "y": 30,
     "w": 8,
     "h": 8
    },
@@ -1035,7 +1360,7 @@
    }
   },
   {
-   "id": 16,
+   "id": 20,
    "type": "timeseries",
    "title": "Age of the oldest note",
    "description": "Growing without end: a note fails again and again.",
@@ -1045,7 +1370,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 21,
+    "y": 30,
     "w": 8,
     "h": 8
    },
@@ -1113,20 +1438,20 @@
    }
   },
   {
-   "id": 17,
+   "id": 21,
    "type": "row",
    "title": "Where events come from",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 29,
+    "y": 38,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 18,
+   "id": 22,
    "type": "timeseries",
    "title": "S3: CloudTrail records per second",
    "description": "What the connector read.",
@@ -1136,7 +1461,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 30,
+    "y": 39,
     "w": 6,
     "h": 8
    },
@@ -1256,7 +1581,7 @@
    }
   },
   {
-   "id": 19,
+   "id": 23,
    "type": "timeseries",
    "title": "Prompts per second",
    "description": "Every prompt has one outcome.",
@@ -1266,7 +1591,7 @@
    },
    "gridPos": {
     "x": 6,
-    "y": 30,
+    "y": 39,
     "w": 6,
     "h": 8
    },
@@ -1412,7 +1737,7 @@
    }
   },
   {
-   "id": 20,
+   "id": 24,
    "type": "timeseries",
    "title": "Time to answer (95 of 100 are faster)",
    "description": "What the gateway itself adds is mostly the recording.",
@@ -1422,7 +1747,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 30,
+    "y": 39,
     "w": 6,
     "h": 8
    },
@@ -1516,7 +1841,7 @@
    }
   },
   {
-   "id": 21,
+   "id": 25,
    "type": "timeseries",
    "title": "Prompts being handled now",
    "description": "Grows when the AI provider is slow.",
@@ -1526,7 +1851,7 @@
    },
    "gridPos": {
     "x": 18,
-    "y": 30,
+    "y": 39,
     "w": 6,
     "h": 8
    },
@@ -1594,20 +1919,20 @@
    }
   },
   {
-   "id": 22,
+   "id": 26,
    "type": "row",
    "title": "What is the limit?",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 38,
+    "y": 47,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 23,
+   "id": 27,
    "type": "timeseries",
    "title": "Threads that are busy",
    "description": "Each processor has 4 threads for each, unless you changed it. At the limit: look at the next two charts for the reason. A peak above it: something was blocked, and its whole time is counted when it ends.",
@@ -1617,7 +1942,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 39,
+    "y": 48,
     "w": 6,
     "h": 8
    },
@@ -1635,6 +1960,17 @@
     },
     {
      "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(tracker_scan_seconds_sum[$__rate_interval]))",
+     "legendFormat": "reading files",
+     "range": true,
+     "instant": false
+    },
+    {
+     "refId": "C",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -1683,6 +2019,21 @@
      {
       "matcher": {
        "id": "byName",
+       "options": "reading files"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#00a888"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
        "options": "linking"
       },
       "properties": [
@@ -1711,17 +2062,17 @@
    }
   },
   {
-   "id": 24,
+   "id": 28,
    "type": "timeseries",
-   "title": "Time for one event",
-   "description": "The rest is mostly the database.",
+   "title": "Time for one event or file",
+   "description": "The average. Large documents take longer to read.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
     "x": 6,
-    "y": 39,
+    "y": 48,
     "w": 6,
     "h": 8
    },
@@ -1733,7 +2084,7 @@
       "uid": "prometheus"
      },
      "expr": "sum(rate(spring_kafka_listener_seconds_sum[$__rate_interval])) / sum(rate(spring_kafka_listener_seconds_count[$__rate_interval]))",
-     "legendFormat": "all of it",
+     "legendFormat": "saving an event",
      "range": true,
      "instant": false
     },
@@ -1743,8 +2094,19 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum(rate(tracker_scan_seconds_sum[$__rate_interval])) / sum(rate(spring_kafka_listener_seconds_count[$__rate_interval]))",
-     "legendFormat": "scanning files",
+     "expr": "sum(rate(tracker_scan_seconds_sum[$__rate_interval])) / sum(rate(tracker_scan_seconds_count[$__rate_interval]))",
+     "legendFormat": "reading a file",
+     "range": true,
+     "instant": false
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(tracker_link_note_seconds_sum[$__rate_interval])) / sum(rate(tracker_link_note_seconds_count[$__rate_interval]))",
+     "legendFormat": "calculating a link",
      "range": true,
      "instant": false
     }
@@ -1772,7 +2134,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "all of it"
+       "options": "saving an event"
       },
       "properties": [
        {
@@ -1787,7 +2149,22 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "scanning files"
+       "options": "reading a file"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#00a888"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "calculating a link"
       },
       "properties": [
        {
@@ -1815,7 +2192,7 @@
    }
   },
   {
-   "id": 25,
+   "id": 29,
    "type": "timeseries",
    "title": "Database connections",
    "description": "Waiting threads mean that queries are too slow, or the pool is too small.",
@@ -1825,7 +2202,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 39,
+    "y": 48,
     "w": 6,
     "h": 8
    },
@@ -1919,7 +2296,7 @@
    }
   },
   {
-   "id": 26,
+   "id": 30,
    "type": "timeseries",
    "title": "Processor CPU",
    "description": "All processors together.",
@@ -1929,7 +2306,7 @@
    },
    "gridPos": {
     "x": 18,
-    "y": 39,
+    "y": 48,
     "w": 6,
     "h": 8
    },
@@ -1997,7 +2374,7 @@
    }
   },
   {
-   "id": 27,
+   "id": 31,
    "type": "timeseries",
    "title": "Java memory in use",
    "description": "The fullest processor. Going up and down is normal. Staying near the limit is not.",
@@ -2007,7 +2384,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 56,
     "w": 12,
     "h": 8
    },
@@ -2101,7 +2478,7 @@
    }
   },
   {
-   "id": 28,
+   "id": 32,
    "type": "timeseries",
    "title": "Slowest answer of the API",
    "description": "The slowest recent answer of each address. List pages get slow when there is much data.",
@@ -2111,7 +2488,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 47,
+    "y": 56,
     "w": 12,
     "h": 8
    },

@@ -32,10 +32,18 @@ class WorkGaugesIT extends IntegrationTest {
         assertThat(metric("tracker_link_notes_waiting")).isEqualTo(2);
         assertThat(metric("tracker_failed_scans_waiting")).isOne();
 
+        saveUnread(upload("s3:new", "xena", 6, "prod-data/new.csv", "v1", List.of()));
+        jdbc.sql("UPDATE events SET received_at = now() - interval '10 minutes' WHERE event_id = 's3:new'").update();
+        gauges.read();
+        assertThat(metric("tracker_scans_waiting")).isOne();
+        assertThat(metric("tracker_scans_oldest_seconds")).isBetween(600.0, 660.0);
+
         linkAll();
         save(delete("s3:del", 10, "prod-data/missing.csv", null)); // it may never be readable again
         gauges.read();
         assertThat(metric("tracker_link_notes_waiting")).isZero();
+        assertThat(metric("tracker_scans_waiting")).isZero();
+        assertThat(metric("tracker_scans_oldest_seconds")).isZero();
         assertThat(metric("tracker_failed_scans_waiting")).isZero();
     }
 

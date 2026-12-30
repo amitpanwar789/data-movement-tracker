@@ -4,13 +4,13 @@ import { useRef, useState } from 'react'
 import { fetchEvent, usePolicies } from '../api/processor'
 import { simulator } from '../api/simulator'
 import type { TrackedEvent } from '../api/types'
-import { type Expected, comparePrompt, matchingPolicy, predictLink } from './rules'
+import { type Expected, comparePrompt, matchingPolicy, predictFileLink, predictPromptLink } from './rules'
 import { EDIT_FILE_PANS, type Inputs, type Result, type Scenario, customersFile } from './scenarios'
 
 const ASK_AGAIN_MS = 500
 const START: Inputs = { keep: 60, add: 20, pasted: 40, text: null }
 
-/** What we know from sending a step. Only steps with controls have a prediction. */
+/** What we know from sending a step. Only steps that can give a link have a prediction. */
 type SentStep = Result & { sentAt: number; expected?: Expected }
 
 /** silent: no log exists. held: the log is still kept back. waiting: sent, but not stored yet. */
@@ -70,10 +70,8 @@ export function useScenario({ steps }: Scenario) {
   })
   const text = inputs.text ?? (values.data ? `Summarise these customers: ${values.data.slice(0, inputs.pasted).join(', ')}` : '')
 
-  const comparison = hasPrompt
-    ? comparePrompt(text, values.data ?? [])
-    : { shared: inputs.keep, total: inputs.keep + inputs.add, unchanged: inputs.keep === EDIT_FILE_PANS && inputs.add === 0 }
-  const prediction = predictLink(comparison)
+  const comparison = comparePrompt(text, values.data ?? [])
+  const prediction = hasPrompt ? predictPromptLink(comparison) : predictFileLink(inputs.keep, inputs.add, EDIT_FILE_PANS)
   const policies = usePolicies().data
   const policy = matchingPolicy(policies ?? [], comparison.total)
 
@@ -84,7 +82,8 @@ export function useScenario({ steps }: Scenario) {
     setError(null)
     const step = steps[results.length]!
     const decision = step.controls === 'prompt' && policies ? (policy?.action ?? 'ALLOW') : undefined
-    const expected = step.controls && { link: prediction, decision }
+    const link = step.predicted ?? (step.controls && prediction)
+    const expected = link && { link, decision }
     try {
       const result = await step.run({ folder, keep: inputs.keep, add: inputs.add, text, results })
       setResults([...results, { ...result, expected, sentAt: Date.now() }])

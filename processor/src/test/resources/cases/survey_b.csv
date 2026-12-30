@@ -1,0 +1,151 @@
+department,gender,agegroup,q1,q2,q3,q4,q5,q6,q7,q8,q9
+IT,F,30-44,Neutral,Neutral,Agree,Agree,Neutral,Neutral,Strongly disagree,Neutral,Strongly agree
+Sales,F,30-44,Strongly agree,Strongly agree,Strongly agree,Strongly disagree,Neutral,Strongly agree,Agree,Strongly agree,Neutral
+Sales,F,45-60,Strongly agree,Strongly agree,Strongly agree,Agree,Disagree,Agree,Agree,Strongly agree,Strongly disagree
+Finance,M,45-60,Agree,Disagree,Neutral,Agree,Strongly agree,Strongly disagree,Neutral,Strongly disagree,Neutral
+Sales,M,30-44,Neutral,Neutral,Strongly disagree,Strongly agree,Strongly disagree,Strongly agree,Disagree,Strongly disagree,Disagree
+Finance,M,18-29,Strongly disagree,Agree,Strongly disagree,Disagree,Disagree,Strongly agree,Strongly disagree,Strongly disagree,Neutral
+HR,M,30-44,Strongly disagree,Disagree,Strongly disagree,Agree,Strongly disagree,Strongly disagree,Neutral,Disagree,Neutral
+Sales,F,30-44,Neutral,Disagree,Agree,Strongly agree,Disagree,Strongly agree,Disagree,Strongly agree,Neutral
+Finance,M,18-29,Agree,Neutral,Neutral,Disagree,Agree,Agree,Strongly agree,Disagree,Neutral
+Finance,M,18-29,Strongly agree,Strongly disagree,Strongly agree,Strongly agree,Strongly agree,Agree,Strongly disagree,Agree,Disagree
+Sales,M,18-29,Agree,Strongly disagree,Strongly disagree,Disagree,Neutral,Strongly disagree,Strongly agree,Neutral,Strongly disagree
+Sales,M,18-29,Neutral,Disagree,Strongly agree,Strongly disagree,Agree,Disagree,Disagree,Disagree,Disagree
+Sales,F,18-29,Agree,Strongly disagree,Agree,Strongly disagree,Neutral,Neutral,Disagree,Strongly agree,Strongly agree
+Sales,M,18-29,Strongly disagree,Neutral,Strongly agree,Strongly agree,Neutral,Strongly agree,Agree,Agree,Strongly disagree
+Finance,M,45-60,Strongly agree,Strongly disagree,Agree,Strongly agree,Strongly disagree,Strongly agree,Disagree,Strongly agree,Neutral
+Sales,M,18-29,Strongly agree,Agree,Agree,Neutral,Agree,Strongly disagree,Strongly disagree,Agree,Disagree
+Finance,M,45-60,Strongly disagree,Strongly disagree,Strongly disagree,Neutral,Strongly disagree,Neutral,Disagree,Strongly disagree,Strongly agree
+IT,M,30-44,Strongly disagree,Disagree,Agree,Disagree,Strongly agree,Neutral,Disagree,Agree,Strongly disagree
+Finance,F,45-60,Disagree,Strongly disagree,Disagree,Disagree,Disagree,Agree,Neutral,Strongly agree,Disagree
+Finance,F,18-29,Disagree,Strongly agree,Strongly disagree,Strongly agree,Strongly disagree,Disagree,Strongly disagree,Strongly disagree,Disagree
+Finance,M,30-44,Strongly disagree,Strongly disagree,Agree,Disagree,Neutral,Agree,Strongly agree,Disagree,Strongly agree
+Sales,F,30-44,Disagree,Strongly disagree,Disagree,Disagree,Strongly agree,Neutral,Disagree,Neutral,Neutral
+Finance,M,18-29,Strongly disagree,Strongly disagree,Neutral,Disagree,Strongly agree,Agree,Agree,Strongly agree,Agree
+IT,F,18-29,Neutral,Agree,Strongly disagree,Neutral,Disagree,Agree,Agree,Strongly agree,Strongly agree
+HR,M,18-29,Strongly disagree,Disagree,Agree,Disagree,Agree,Agree,Neutral,Disagree,Agree
+IT,M,45-60,Disagree,Neutral,Disagree,Disagree,Disagree,Agree,Strongly disagree,Agree,Strongly disagree
+HR,F,18-29,Neutral,Disagree,Strongly agree,Neutral,Strongly agree,Agree,Agree,Strongly disagree,Neutral
+Sales,F,18-29,Disagree,Neutral,Agree,Agree,Agree,Strongly disagree,Neutral,Neutral,Strongly disagree
+HR,F,18-29,Strongly disagree,Strongly agree,Agree,Strongly disagree,Agree,Neutral,Neutral,Neutral,Disagree
+IT,F,18-29,Neutral,Neutral,Strongly agree,Agree,Strongly agree,Strongly disagree,Strongly disagree,Disagree,Strongly agree
+Finance,F,45-60,Strongly disagree,Strongly agree,Disagree,Strongly disagree,Neutral,Disagree,Disagree,Strongly agree,Neutral
+HR,F,45-60,Strongly disagree,Strongly disagree,Strongly disagree,Disagree,Neutral,Strongly disagree,Strongly disagree,Strongly agree,Neutral
+Finance,F,18-29,Disagree,Strongly agree,Agree,Agree,Disagree,Strongly disagree,Disagree,Disagree,Strongly agree
+Sales,M,45-60,Agree,Agree,Neutral,Strongly agree,Strongly disagree,Neutral,Strongly agree,Strongly disagree,Strongly disagree
+Sales,F,45-60,Agree,Strongly disagree,Disagree,Disagree,Agree,Disagree,Agree,Strongly agree,Neutral
+IT,F,30-44,Strongly disagree,Disagree,Disagree,Strongly agree,Disagree,Agree,Neutral,Disagree,Agree
+Sales,M,45-60,Disagree,Strongly agree,Disagree,Strongly agree,Strongly disagree,Neutral,Disagree,Neutral,Disagree
+Sales,F,45-60,Disagree,Strongly disagree,Disagree,Strongly agree,Disagree,Disagree,Strongly agree,Strongly agree,Strongly agree
+Sales,F,45-60,Strongly agree,Disagree,Neutral,Strongly disagree,Agree,Disagree,Strongly disagree,Strongly agree,Disagree
+Finance,F,18-29,Strongly disagree,Strongly disagree,Strongly disagree,Neutral,Neutral,Strongly disagree,Agree,Agree,Strongly disagree
+HR,M,18-29,Strongly agree,Disagree,Neutral,Agree,Agree,Agree,Strongly agree,Neutral,Disagree
+HR,M,18-29,Agree,Neutral,Strongly disagree,Disagree,Disagree,Agree,Agree,Neutral,Disagree
+HR,M,30-44,Neutral,Agree,Agree,Strongly disagree,Strongly disagree,Neutral,Strongly agree,Strongly agree,Agree
+Finance,M,18-29,Neutral,Disagree,Strongly disagree,Strongly agree,Agree,Disagree,Strongly agree,Neutral,Agree
+HR,M,30-44,Disagree,Neutral,Neutral,Agree,Strongly agree,Disagree,Disagree,Disagree,Strongly disagree
+HR,M,30-44,Neutral,Neutral,Neutral,Agree,Strongly agree,Neutral,Disagree,Neutral,Agree
+Finance,F,45-60,Strongly disagree,Strongly agree,Strongly agree,Strongly disagree,Disagree,Strongly disagree,Neutral,Strongly disagree,Neutral
+Finance,M,18-29,Strongly disagree,Disagree,Strongly disagree,Neutral,Strongly disagree,Neutral,Neutral,Strongly agree,Strongly disagree
+IT,F,45-60,Neutral,Strongly disagree,Disagree,Agree,Strongly agree,Disagree,Strongly disagree,Neutral,Neutral
+Finance,M,30-44,Strongly agree,Disagree,Disagree,Agree,Agree,Strongly agree,Strongly agree,Strongly agree,Strongly disagree
+Sales,F,30-44,Strongly disagree,Neutral,Agree,Agree,Strongly disagree,Strongly disagree,Disagree,Disagree,Strongly agree
+Sales,M,18-29,Agree,Strongly agree,Disagree,Agree,Strongly disagree,Agree,Neutral,Neutral,Agree
+Sales,F,30-44,Strongly agree,Disagree,Strongly agree,Strongly disagree,Neutral,Strongly agree,Disagree,Agree,Strongly agree
+Finance,M,45-60,Agree,Strongly disagree,Strongly disagree,Strongly agree,Strongly agree,Strongly disagree,Strongly agree,Neutral,Agree
+IT,F,45-60,Disagree,Strongly disagree,Strongly disagree,Strongly agree,Strongly disagree,Agree,Strongly agree,Strongly disagree,Neutral
+HR,M,45-60,Disagree,Disagree,Strongly disagree,Agree,Strongly agree,Strongly disagree,Disagree,Agree,Neutral
+Finance,F,30-44,Neutral,Strongly agree,Strongly disagree,Agree,Agree,Disagree,Agree,Neutral,Strongly agree
+Sales,M,18-29,Neutral,Strongly agree,Disagree,Strongly disagree,Neutral,Neutral,Strongly agree,Neutral,Strongly agree
+Sales,F,30-44,Agree,Strongly disagree,Strongly disagree,Strongly agree,Strongly disagree,Agree,Strongly disagree,Agree,Strongly agree
+HR,F,30-44,Agree,Agree,Neutral,Strongly agree,Strongly agree,Strongly disagree,Strongly agree,Agree,Neutral
+Sales,F,18-29,Strongly agree,Strongly agree,Disagree,Strongly disagree,Strongly agree,Strongly disagree,Agree,Strongly agree,Strongly agree
+Finance,M,18-29,Neutral,Neutral,Strongly agree,Neutral,Disagree,Strongly disagree,Strongly disagree,Neutral,Neutral
+Sales,F,30-44,Agree,Neutral,Strongly disagree,Disagree,Strongly disagree,Strongly agree,Disagree,Neutral,Neutral
+Finance,M,45-60,Agree,Neutral,Neutral,Agree,Neutral,Neutral,Strongly agree,Disagree,Strongly disagree
+Finance,M,30-44,Disagree,Agree,Strongly agree,Strongly agree,Strongly agree,Strongly agree,Disagree,Strongly agree,Neutral
+HR,M,45-60,Agree,Agree,Strongly disagree,Strongly disagree,Disagree,Strongly agree,Agree,Disagree,Disagree
+Sales,M,45-60,Agree,Strongly disagree,Strongly agree,Agree,Strongly disagree,Agree,Agree,Agree,Disagree
+IT,M,30-44,Disagree,Strongly disagree,Strongly disagree,Disagree,Agree,Neutral,Neutral,Strongly disagree,Neutral
+HR,M,45-60,Strongly agree,Agree,Neutral,Agree,Agree,Strongly agree,Disagree,Neutral,Strongly disagree
+HR,M,18-29,Disagree,Disagree,Strongly disagree,Strongly agree,Strongly disagree,Neutral,Strongly disagree,Disagree,Disagree
+IT,M,45-60,Disagree,Agree,Strongly disagree,Agree,Strongly disagree,Strongly disagree,Disagree,Strongly disagree,Neutral
+HR,M,18-29,Neutral,Agree,Strongly disagree,Strongly disagree,Neutral,Disagree,Disagree,Strongly agree,Disagree
+HR,F,45-60,Neutral,Disagree,Strongly agree,Strongly agree,Strongly disagree,Neutral,Strongly disagree,Strongly disagree,Disagree
+Sales,F,45-60,Agree,Disagree,Disagree,Strongly disagree,Agree,Disagree,Agree,Agree,Strongly disagree
+Finance,F,45-60,Strongly disagree,Strongly disagree,Neutral,Agree,Agree,Neutral,Strongly disagree,Agree,Disagree
+HR,M,30-44,Strongly disagree,Strongly disagree,Neutral,Strongly agree,Strongly agree,Disagree,Strongly agree,Strongly disagree,Strongly disagree
+Finance,F,45-60,Agree,Strongly agree,Strongly disagree,Disagree,Strongly agree,Strongly agree,Strongly disagree,Strongly agree,Strongly disagree
+Sales,M,18-29,Strongly disagree,Neutral,Strongly agree,Strongly agree,Disagree,Neutral,Disagree,Strongly disagree,Disagree
+Sales,F,18-29,Strongly agree,Strongly agree,Strongly disagree,Disagree,Strongly agree,Disagree,Agree,Strongly agree,Strongly disagree
+IT,M,30-44,Neutral,Neutral,Neutral,Neutral,Agree,Strongly agree,Strongly disagree,Strongly disagree,Neutral
+Sales,M,45-60,Disagree,Disagree,Agree,Neutral,Strongly agree,Agree,Disagree,Agree,Strongly disagree
+HR,M,45-60,Strongly disagree,Neutral,Agree,Agree,Disagree,Disagree,Disagree,Disagree,Neutral
+Sales,M,30-44,Agree,Agree,Strongly agree,Strongly agree,Disagree,Strongly agree,Neutral,Agree,Disagree
+Finance,F,30-44,Strongly disagree,Strongly agree,Neutral,Disagree,Strongly agree,Agree,Agree,Neutral,Disagree
+IT,F,18-29,Strongly agree,Disagree,Neutral,Disagree,Disagree,Disagree,Strongly agree,Agree,Agree
+Sales,F,18-29,Neutral,Neutral,Strongly disagree,Agree,Agree,Strongly agree,Strongly disagree,Strongly disagree,Strongly disagree
+IT,M,30-44,Strongly agree,Agree,Agree,Strongly disagree,Disagree,Disagree,Agree,Strongly disagree,Disagree
+Sales,F,30-44,Strongly disagree,Disagree,Strongly agree,Strongly disagree,Neutral,Neutral,Agree,Agree,Neutral
+Finance,F,18-29,Agree,Strongly agree,Strongly disagree,Disagree,Strongly agree,Agree,Neutral,Disagree,Strongly agree
+HR,F,30-44,Strongly agree,Strongly agree,Strongly disagree,Agree,Strongly agree,Disagree,Strongly agree,Disagree,Strongly agree
+HR,F,30-44,Strongly agree,Agree,Neutral,Agree,Disagree,Agree,Strongly disagree,Strongly disagree,Agree
+IT,M,18-29,Agree,Strongly disagree,Neutral,Strongly disagree,Strongly agree,Strongly agree,Disagree,Neutral,Agree
+HR,F,30-44,Strongly agree,Neutral,Strongly disagree,Strongly agree,Disagree,Disagree,Disagree,Neutral,Strongly agree
+HR,M,45-60,Agree,Agree,Neutral,Strongly agree,Strongly disagree,Neutral,Strongly disagree,Neutral,Neutral
+Sales,M,30-44,Strongly agree,Strongly agree,Neutral,Strongly disagree,Neutral,Strongly agree,Disagree,Strongly agree,Strongly disagree
+Finance,M,18-29,Strongly disagree,Agree,Strongly agree,Agree,Neutral,Disagree,Strongly agree,Agree,Strongly agree
+HR,M,18-29,Agree,Disagree,Neutral,Strongly agree,Disagree,Agree,Strongly agree,Disagree,Agree
+Sales,M,30-44,Neutral,Strongly agree,Neutral,Disagree,Strongly agree,Strongly disagree,Strongly agree,Disagree,Disagree
+HR,F,30-44,Agree,Neutral,Neutral,Strongly agree,Disagree,Neutral,Agree,Disagree,Disagree
+Sales,M,30-44,Disagree,Strongly disagree,Neutral,Strongly disagree,Strongly disagree,Strongly agree,Strongly agree,Neutral,Neutral
+Finance,F,30-44,Agree,Disagree,Strongly disagree,Neutral,Strongly disagree,Strongly agree,Strongly disagree,Neutral,Strongly agree
+Sales,M,18-29,Agree,Agree,Neutral,Disagree,Strongly disagree,Neutral,Agree,Strongly agree,Neutral
+Finance,F,45-60,Disagree,Strongly agree,Neutral,Agree,Strongly agree,Strongly agree,Strongly agree,Strongly disagree,Disagree
+Sales,F,18-29,Disagree,Strongly agree,Disagree,Agree,Strongly agree,Agree,Agree,Strongly disagree,Strongly agree
+IT,F,18-29,Disagree,Neutral,Neutral,Disagree,Disagree,Neutral,Agree,Agree,Strongly disagree
+HR,F,18-29,Strongly disagree,Strongly disagree,Agree,Disagree,Agree,Neutral,Strongly agree,Neutral,Neutral
+Finance,M,45-60,Strongly disagree,Disagree,Neutral,Disagree,Disagree,Agree,Strongly disagree,Disagree,Agree
+IT,F,30-44,Disagree,Strongly disagree,Neutral,Neutral,Strongly disagree,Strongly disagree,Strongly disagree,Strongly agree,Strongly agree
+IT,F,18-29,Strongly disagree,Strongly disagree,Disagree,Disagree,Neutral,Agree,Strongly disagree,Strongly disagree,Agree
+Finance,M,18-29,Agree,Neutral,Neutral,Strongly agree,Neutral,Disagree,Agree,Strongly disagree,Disagree
+Sales,M,30-44,Neutral,Disagree,Strongly disagree,Agree,Agree,Strongly agree,Strongly disagree,Neutral,Strongly agree
+HR,F,30-44,Strongly agree,Strongly disagree,Disagree,Disagree,Agree,Strongly disagree,Strongly agree,Neutral,Disagree
+Finance,F,45-60,Neutral,Agree,Agree,Strongly agree,Strongly agree,Neutral,Strongly agree,Strongly disagree,Disagree
+IT,M,18-29,Neutral,Strongly disagree,Agree,Disagree,Agree,Strongly disagree,Disagree,Agree,Strongly disagree
+IT,F,18-29,Disagree,Agree,Strongly disagree,Neutral,Neutral,Neutral,Strongly disagree,Strongly disagree,Disagree
+HR,M,45-60,Neutral,Strongly agree,Agree,Disagree,Neutral,Strongly disagree,Disagree,Agree,Strongly agree
+IT,M,45-60,Strongly agree,Agree,Neutral,Disagree,Neutral,Disagree,Strongly disagree,Neutral,Strongly agree
+Finance,M,18-29,Disagree,Strongly disagree,Strongly agree,Strongly agree,Strongly disagree,Neutral,Neutral,Strongly disagree,Strongly disagree
+HR,M,18-29,Disagree,Disagree,Agree,Strongly disagree,Strongly agree,Strongly agree,Strongly agree,Agree,Disagree
+Finance,M,45-60,Neutral,Strongly disagree,Strongly agree,Agree,Disagree,Neutral,Neutral,Neutral,Strongly disagree
+HR,M,45-60,Agree,Strongly disagree,Agree,Strongly agree,Disagree,Strongly agree,Strongly disagree,Strongly agree,Neutral
+Finance,F,18-29,Strongly disagree,Strongly agree,Strongly agree,Disagree,Strongly agree,Strongly disagree,Agree,Neutral,Disagree
+HR,F,45-60,Neutral,Strongly disagree,Disagree,Disagree,Strongly disagree,Agree,Neutral,Neutral,Neutral
+HR,F,45-60,Strongly disagree,Disagree,Agree,Agree,Neutral,Strongly disagree,Strongly agree,Strongly agree,Agree
+IT,F,18-29,Strongly disagree,Neutral,Agree,Neutral,Strongly disagree,Strongly agree,Neutral,Neutral,Strongly agree
+IT,F,18-29,Disagree,Disagree,Agree,Disagree,Strongly agree,Disagree,Strongly disagree,Disagree,Disagree
+IT,M,18-29,Strongly disagree,Disagree,Neutral,Disagree,Neutral,Disagree,Agree,Neutral,Strongly disagree
+HR,M,45-60,Agree,Strongly disagree,Strongly disagree,Agree,Strongly agree,Neutral,Neutral,Neutral,Neutral
+HR,F,30-44,Agree,Agree,Strongly agree,Strongly disagree,Agree,Strongly disagree,Strongly agree,Agree,Disagree
+Sales,F,18-29,Strongly disagree,Strongly agree,Strongly disagree,Disagree,Strongly disagree,Disagree,Strongly agree,Strongly disagree,Neutral
+HR,M,18-29,Strongly disagree,Neutral,Disagree,Strongly disagree,Neutral,Agree,Disagree,Neutral,Strongly disagree
+Finance,F,30-44,Neutral,Agree,Agree,Neutral,Neutral,Strongly disagree,Strongly disagree,Neutral,Neutral
+Sales,F,30-44,Agree,Strongly disagree,Disagree,Strongly disagree,Neutral,Strongly agree,Strongly disagree,Strongly disagree,Disagree
+HR,F,30-44,Disagree,Disagree,Agree,Agree,Agree,Neutral,Agree,Neutral,Neutral
+Sales,M,45-60,Neutral,Neutral,Strongly disagree,Neutral,Neutral,Strongly agree,Strongly agree,Agree,Strongly disagree
+HR,M,30-44,Strongly disagree,Agree,Strongly disagree,Strongly disagree,Strongly agree,Agree,Disagree,Disagree,Strongly agree
+IT,F,30-44,Strongly agree,Agree,Strongly disagree,Disagree,Neutral,Strongly disagree,Strongly agree,Agree,Strongly agree
+Sales,M,30-44,Agree,Agree,Strongly agree,Strongly agree,Agree,Strongly disagree,Agree,Neutral,Strongly disagree
+Sales,M,18-29,Disagree,Strongly disagree,Neutral,Disagree,Neutral,Neutral,Disagree,Neutral,Disagree
+HR,F,18-29,Disagree,Agree,Disagree,Strongly agree,Neutral,Disagree,Neutral,Strongly agree,Neutral
+IT,M,18-29,Agree,Strongly disagree,Strongly disagree,Neutral,Disagree,Agree,Disagree,Strongly disagree,Agree
+Sales,F,30-44,Neutral,Strongly disagree,Neutral,Agree,Neutral,Disagree,Disagree,Disagree,Strongly agree
+HR,F,45-60,Strongly disagree,Disagree,Agree,Agree,Disagree,Neutral,Neutral,Strongly agree,Agree
+HR,M,30-44,Agree,Agree,Agree,Strongly agree,Strongly agree,Neutral,Neutral,Agree,Strongly agree
+HR,M,18-29,Agree,Agree,Strongly agree,Disagree,Neutral,Disagree,Agree,Neutral,Strongly disagree
+Sales,F,18-29,Agree,Strongly agree,Strongly disagree,Disagree,Disagree,Disagree,Neutral,Disagree,Neutral
+Sales,F,18-29,Strongly disagree,Strongly agree,Strongly disagree,Strongly agree,Strongly agree,Disagree,Agree,Agree,Disagree
+HR,F,30-44,Disagree,Agree,Strongly disagree,Strongly disagree,Strongly disagree,Strongly agree,Disagree,Strongly agree,Neutral
+HR,F,18-29,Neutral,Strongly disagree,Neutral,Agree,Disagree,Strongly disagree,Strongly disagree,Disagree,Strongly agree
+IT,F,45-60,Neutral,Neutral,Agree,Strongly agree,Strongly disagree,Strongly disagree,Strongly disagree,Strongly disagree,Strongly disagree

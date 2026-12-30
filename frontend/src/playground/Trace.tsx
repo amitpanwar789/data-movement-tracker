@@ -26,7 +26,7 @@ export function Trace({ step, relinked, logMissing, freshFrom }: TraceProps) {
   if (status === 'silent') {
     return (
       <p>
-        <strong>Nothing reached the system.</strong> There is no log, no event and no alert for this step. This is the gap that comparing values has to close.
+        <strong>Nothing reached the system.</strong> There is no log, no event and no alert for this step. This is the gap that comparing the content has to close.
       </p>
     )
   }
@@ -154,13 +154,14 @@ const ReadText = ({ late }: { late: boolean }) => (
   <p>
     {late
       ? 'The late download is recorded, and the processor checked again what Yash created after it:'
-      : 'The download is recorded. If Yash uploads or pastes matching values within 24 hours, this file is a possible source.'}
+      : 'The download is recorded. If Yash uploads or pastes matching content within 24 hours, this file is a possible source.'}
   </p>
 )
 
 const SCAN_TEXT: Partial<Record<Artifact['scan_status'], string>> = {
-  FAILED: 'The file could not be fetched. The scan will be retried.',
-  SKIPPED: 'Not scanned',
+  PENDING: 'The file is not read yet…',
+  FAILED: 'The file could not be read. The scan will be retried.',
+  HASH_ONLY: 'Its text is not known',
 }
 
 function decisionVerdict(expected: Decision, actual: Decision): string {
@@ -190,10 +191,10 @@ function Outcome({ id, eventId, decision, expected, logMissing, freshFrom }: Out
     <Loaded query={{ data, error, errorUpdateCount }}>
       {({ artifact, lineage, alerts }) => {
         const edge = lineage.edges.find((edge) => edge.child_id === id)
-        const { shared_values, child_values } = edge?.evidence ?? {}
+        const { shared_values, child_values, share_of_new } = edge?.evidence ?? {}
         // The scan decides about sensitive values, so without it "none" is not an answer yet.
-        const failed = artifact.scan_status === 'FAILED'
-        const unknown = 'Not known until the scan works'
+        const failed = artifact.scan_status === 'FAILED' || artifact.scan_status === 'PENDING'
+        const unknown = artifact.scan_status === 'FAILED' ? 'Not known until the scan works' : 'Not known until the file is read'
         // Links are added just after the event is stored, so "none" is not an answer yet either.
         const linking = !edge && lineage.pending ? 'Looking for the source…' : undefined
         return (
@@ -206,7 +207,9 @@ function Outcome({ id, eventId, decision, expected, logMissing, freshFrom }: Out
                 <>
                   <code>{lineage.nodes.find((node) => node.id === edge.parent_id)?.label}</code>
                   <br />
-                  {METHOD_TEXT[edge.method]}{shared_values !== undefined && ` (${shared_values} of ${child_values})`}, confidence {CONFIDENCE_TEXT[edge.confidence].toLowerCase()}
+                  {METHOD_TEXT[edge.method]}
+                  {shared_values !== undefined && ` (${shared_values} of ${child_values})`}
+                  {share_of_new !== undefined && ` (${Math.floor(100 * share_of_new)}% of the new file is known)`}, confidence {CONFIDENCE_TEXT[edge.confidence].toLowerCase()}
                 </>
               ) : failed ? unknown : linking ?? 'No known source'}
             </dd>

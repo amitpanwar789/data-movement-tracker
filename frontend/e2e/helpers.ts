@@ -48,11 +48,16 @@ export class Backend {
       data: { model: 'demo-model', messages: [{ role: 'user', content: text }] },
     })
 
-  /** Waits until the event has gone through Kafka and the processor. */
+  /** Waits until the event has gone through Kafka and the processor, and its file is read. Only then can there be an alert. */
   async stored(eventId: string): Promise<TrackedEvent> {
     const read = () => this.request.get(`/api/events/${encodeURIComponent(eventId)}`)
     await expect.poll(async () => (await read()).status(), { message: `event ${eventId} is stored`, timeout: 60_000 }).toBe(200)
-    return (await read()).json()
+    const event = (await (await read()).json()) as TrackedEvent
+    if (event.artifact_id) {
+      const scanStatus = async () => (await (await this.request.get(`/api/artifacts/${event.artifact_id}`)).json()).scan_status
+      await expect.poll(scanStatus, { message: `the file of ${eventId} is read`, timeout: 60_000 }).not.toBe('PENDING')
+    }
+    return event
   }
 
   async alertsFor(eventId: string): Promise<Alert[]> {

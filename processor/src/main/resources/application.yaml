@@ -10,7 +10,7 @@ spring:
     # Postgres error details quote column values, which must not reach the logs.
     hikari:
       connection-timeout: 5000
-      # Enough for every Kafka consumer and linking worker, plus the scan retries and the API.
+      # Enough for every Kafka consumer, scan worker and linking worker, plus the API.
       maximum-pool-size: ${DB_POOL_SIZE:20}
       data-source-properties:
         logServerErrorDetail: false
@@ -58,8 +58,6 @@ spring:
       ack-mode: batch
       # Threads. More than the number of partitions brings nothing.
       concurrency: ${KAFKA_CONSUMERS:4}
-  # One thread for scan retries, which can take long, and one for reading the gauges.
-  task.scheduling.pool.size: 2
   jackson:
     property-naming-strategy: SNAKE_CASE
 
@@ -71,8 +69,16 @@ tracker:
   objects-dir: ${OBJECTS_DIR:../runtime/objects}
   config-dir: ${CONFIG_DIR:../config}
   fingerprint-key: ${FINGERPRINT_KEY:}
-  scan-retry-seconds: ${SCAN_RETRY_SECONDS:5}
+  # Another key than for personal data, because only this service needs it. Changing it makes the stored codes useless.
+  content-key: ${CONTENT_KEY:}
+  allow-demo-keys: ${ALLOW_DEMO_KEYS:false}
   link-workers: ${LINK_WORKERS:4}
+  scan:
+    workers: ${SCAN_WORKERS:4}
+    retry-seconds: ${SCAN_RETRY_SECONDS:5}
+    fetch-seconds: ${SCAN_FETCH_SECONDS:60}
+    read-seconds: ${SCAN_READ_SECONDS:30}
+    memory-mb: ${SCAN_MEMORY_MB:512}
   lineage:
     window-hours: ${LINEAGE_WINDOW_HOURS:24}
     min-shared: ${LINEAGE_MIN_SHARED:10}

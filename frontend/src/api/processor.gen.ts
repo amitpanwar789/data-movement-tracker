@@ -476,6 +476,16 @@ export interface components {
             artifact_id: string | null;
             payload: components["schemas"]["Payload"];
         };
+        /**
+         * @description PENDING: not read yet. SCANNED: the text was read, so it is checked for personal data and can be compared with other files. HASH_ONLY: only an unchanged copy can be recognised. FAILED: could not be fetched or read, and will be tried again.
+         * @enum {string}
+         */
+        ScanStatus: "PENDING" | "SCANNED" | "HASH_ONLY" | "FAILED";
+        /**
+         * @description Why the text of a file is not known. NO_TEXT is a type without text, such as an image, or a scanned document
+         * @enum {string}
+         */
+        ScanReason: "EMPTY" | "NO_TEXT" | "LOCKED" | "DAMAGED" | "TOO_LARGE" | "TOO_SLOW";
         Artifact: {
             /** Format: uuid */
             id: string;
@@ -492,8 +502,11 @@ export interface components {
             bucket_label: components["schemas"]["BucketLabel"] | null;
             key: string | null;
             version_id: string | null;
-            /** @enum {string} */
-            scan_status: "SCANNED" | "SKIPPED" | "FAILED";
+            scan_status: components["schemas"]["ScanStatus"];
+            /** @description Only for HASH_ONLY */
+            scan_reason: components["schemas"]["ScanReason"] | null;
+            /** @description Found from the content, not from the name. Null for a prompt, and while it is not known */
+            media_type: string | null;
             /** Format: date-time */
             deleted_at: string | null;
             findings: components["schemas"]["Finding"][];
@@ -514,8 +527,11 @@ export interface components {
             bucket_label: components["schemas"]["BucketLabel"];
             key: string;
             version_id: string;
-            /** @enum {string} */
-            scan_status: "SCANNED" | "SKIPPED" | "FAILED";
+            scan_status: components["schemas"]["ScanStatus"];
+            /** @description Only for HASH_ONLY */
+            scan_reason: components["schemas"]["ScanReason"] | null;
+            /** @description Found from the content, not from the name. Null for a prompt, and while it is not known */
+            media_type: string | null;
             /** Format: date-time */
             deleted_at: string | null;
             findings: components["schemas"]["Finding"][];
@@ -552,12 +568,25 @@ export interface components {
             action: components["schemas"]["Decision"];
             severity: components["schemas"]["Severity"];
         };
-        /** @description DIRECT_COPY has only copy_source. The others have the read, and PII_OVERLAP also has the three counts. */
+        /** @description DIRECT_COPY has only copy_source. The others have the read. SIMILAR_CONTENT also has what was compared, and PII_OVERLAP the three counts of personal data. */
         Evidence: {
             copy_source?: string;
             read_event_id?: string;
             /** Format: date-time */
             read_at?: string;
+            /**
+             * @description TEXT: groups of 20 characters. TABLE: pairs of values from the same row
+             * @enum {string}
+             */
+            compared?: "TEXT" | "TABLE";
+            /** @description Pieces that both files have. For large files a sample is compared */
+            shared_pieces?: number;
+            new_pieces?: number;
+            old_pieces?: number;
+            /** @description shared_pieces / new_pieces: how much of the new file is known */
+            share_of_new?: number;
+            /** @description shared_pieces / old_pieces: how much of the source was taken */
+            share_of_old?: number;
             shared_values?: number;
             child_values?: number;
             /** @description shared_values / child_values */
@@ -566,7 +595,7 @@ export interface components {
         Lineage: {
             /** Format: uuid */
             artifact_id: string;
-            /** @description Links are added shortly after an event is stored. True while one may still be added, for an item shown here or for a read by the same person */
+            /** @description Files are read, and links are added, shortly after an event is stored. True while a link may still be added to an item shown here */
             pending: boolean;
             /** @description Includes the artifact itself, oldest first */
             nodes: {
@@ -582,9 +611,9 @@ export interface components {
                 parent_id: string;
                 child_id: string;
                 /** @enum {string} */
-                method: "DIRECT_COPY" | "SAME_CONTENT" | "PII_OVERLAP";
+                method: "DIRECT_COPY" | "SAME_CONTENT" | "SIMILAR_CONTENT" | "PII_OVERLAP";
                 /** @enum {string} */
-                confidence: "CERTAIN" | "HIGH" | "PROBABLE";
+                confidence: "CERTAIN" | "HIGH" | "PROBABLE" | "POSSIBLE";
                 evidence: components["schemas"]["Evidence"];
             }[];
         };

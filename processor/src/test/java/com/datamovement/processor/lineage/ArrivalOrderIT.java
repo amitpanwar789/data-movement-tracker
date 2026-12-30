@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.datamovement.processor.IntegrationTest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Applies the same events in every possible order. The stored result must always be the same. */
@@ -24,7 +25,7 @@ class ArrivalOrderIT extends IntegrationTest {
                 prompt("ai:p", 17, "BLOCK", "pan-in-prompt", pans(0, 40))),
                 "ai:p <- s3:copy PII_OVERLAP read=s3:read",
                 "s3:copy <- s3:up DIRECT_COPY",
-                "s3:public <- s3:copy PII_OVERLAP read=s3:read",
+                "s3:public <- s3:copy SIMILAR_CONTENT read=s3:read",
                 "alert ai:p pan-in-prompt HIGH BLOCK",
                 "alert s3:public sensitive-file-in-public-bucket CRITICAL ALERT");
     }
@@ -37,7 +38,7 @@ class ArrivalOrderIT extends IntegrationTest {
                 read("s3:read", YASH_AWS, 5, FILE, null),
                 upload("s3:v3", YASH_AWS, 10, FILE, "v3", pans(0, 60)),
                 delete("s3:del", 6, FILE, null)),
-                "s3:v3 <- s3:v2 PII_OVERLAP read=s3:read",
+                "s3:v3 <- s3:v2 SIMILAR_CONTENT read=s3:read",
                 "deleted s3:v2");
     }
 
@@ -64,9 +65,25 @@ class ArrivalOrderIT extends IntegrationTest {
                 "s3:child <- s3:a SAME_CONTENT read=s3:ra");
     }
 
+    /** A Word file that comes back as an edited PDF, and a table that comes back in another order. */
+    @Test
+    void documentsAndTablesInAnyOrder() {
+        assertSameResultInAnyOrder(List.of(
+                uploadSample("s3:report", "xena", 0, "prod-data/report.docx", "report.docx"),
+                uploadSample("s3:table", "xena", 1, "prod-data/customers.xlsx", "customers.xlsx"),
+                read("s3:r1", YASH_AWS, 5, "prod-data/report.docx", "v1"),
+                read("s3:r2", YASH_AWS, 6, "prod-data/customers.xlsx", null),
+                uploadSample("s3:final", YASH_AWS, 10, "public-site/final.pdf", "report-edited.pdf"),
+                uploadSample("s3:list", YASH_AWS, 11, "team-data/list", "customers-edited.xlsx")),
+                "s3:final <- s3:report SIMILAR_CONTENT read=s3:r1",
+                "s3:list <- s3:table SIMILAR_CONTENT read=s3:r2");
+    }
+
     private void assertSameResultInAnyOrder(List<String> events, String... expected) {
-        List<List<String>> orders = permutations(events);
-        assertThat(orders).hasSize(120);
+        List<List<String>> all = permutations(events);
+        int step = all.size() / 120; // six events have 720 orders, so take every sixth
+        List<List<String>> orders = IntStream.range(0, 120).mapToObj(i -> all.get(i * step + i % step)).toList();
+        assertThat(orders).hasSize(120).doesNotHaveDuplicates();
         for (List<String> order : orders) {
             clearTables();
             order.forEach(this::process); // links after each event

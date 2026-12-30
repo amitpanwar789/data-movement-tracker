@@ -27,6 +27,7 @@ type loadOptions struct {
 	rate      int // per second
 	seconds   int
 	pans      int
+	words     int
 	people    int
 	hotFile   int // percent of the S3 events that concern one single file
 	hotPerson int // percent of the S3 events by one single person
@@ -42,6 +43,7 @@ func loadCommand(ctx context.Context, args []string, open func() (*store, error)
 	flags.IntVar(&o.rate, "rate", 200, "events or prompts per second")
 	flags.IntVar(&o.seconds, "seconds", 60, "how long")
 	flags.IntVar(&o.pans, "pans", 4, "different PANs in each uploaded file or prompt; prompts with 5 or more are blocked")
+	flags.IntVar(&o.words, "words", 0, "s3: words of text in each uploaded file. The processor compares files with about 60 words or more")
 	flags.IntVar(&o.people, "people", 500, "s3: how many people act")
 	flags.IntVar(&o.hotFile, "hot-file", 0, "s3: percent of the events that concern one single file")
 	flags.IntVar(&o.hotPerson, "hot-person", 0, "s3: percent of the events by one single person")
@@ -54,7 +56,7 @@ func loadCommand(ctx context.Context, args []string, open func() (*store, error)
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if o.rate < 1 || o.seconds < 1 || o.pans < 0 || o.people < 1 || o.parallel < 1 || o.hotFile < 0 || o.hotFile > 100 || o.hotPerson < 0 || o.hotPerson > 100 {
+	if o.rate < 1 || o.seconds < 1 || o.pans < 0 || o.words < 0 || o.people < 1 || o.parallel < 1 || o.hotFile < 0 || o.hotFile > 100 || o.hotPerson < 0 || o.hotPerson > 100 {
 		return errors.New("a flag is out of range")
 	}
 	if args[0] == "prompts" {
@@ -116,7 +118,7 @@ func loadS3(ctx context.Context, o loadOptions, s *store, out io.Writer) error {
 					if err := makeDirs(s.objects, target); err != nil {
 						return err
 					}
-					return writeFile(dir, version, toCSV(addPANs(nil, o.pans)))
+					return writeFile(dir, version, append(toCSV(addPANs(nil, o.pans)), makeText(o.words)...))
 				})
 				files = append(files, target)
 				continue

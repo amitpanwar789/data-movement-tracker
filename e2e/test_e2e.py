@@ -75,9 +75,43 @@ class EndToEnd(unittest.TestCase):
         t.deliver(*recs)
         t.wait_records(*recs)
         [edge] = t.lineage(t.artifact("team-data", self.key("report.csv"))["id"], edges=1)["edges"]
-        self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "PII_OVERLAP", "PROBABLE"))
-        self.assertEqual((edge["evidence"]["shared_values"], edge["evidence"]["child_values"]), (290, 300))
-        self.assertAlmostEqual(edge["evidence"]["containment"], 290 / 300, places=2)
+        self.assertEqual((edge["parent_id"], edge["method"], edge["confidence"]), (source["id"], "SIMILAR_CONTENT", "PROBABLE"))
+        self.assertAlmostEqual(edge["evidence"]["share_of_new"], 290 / 300, places=1)
+        self.assertAlmostEqual(edge["evidence"]["share_of_old"], 290 / 500, places=1)
+
+    SAMPLES = t.ROOT / "processor" / "src" / "test" / "resources" / "files"
+
+    def move_sample(self, before, after):
+        """Yash downloads one sample file and uploads another. Returns the new file and its links."""
+        recs = [t.upload("xena", "prod-data", self.key("before"), (self.SAMPLES / before).read_bytes(), t.minutes_ago(30)),
+                t.read("yash", "prod-data", self.key("before"), t.minutes_ago(20)),
+                t.upload("yash", "team-data", self.key("after"), (self.SAMPLES / after).read_bytes(), t.minutes_ago(10))]
+        t.deliver(*recs)
+        t.wait_records(*recs)
+        file = t.artifact("team-data", self.key("after"))
+        return file, [(e["method"], e["confidence"]) for e in t.lineage(file["id"])["edges"]]
+
+    def test_3b_documents_and_tables_in_other_formats(self):
+        for before, after, confidence in [
+            ("report.docx", "report.pdf", "HIGH"), ("report.docx", "report-edited.pdf", "PROBABLE"), ("report.doc", "mixed.zip", "PROBABLE"),
+            ("customers.xlsx", "customers.json", "HIGH"), ("customers.csv", "customers-edited.xlsx", "PROBABLE"), ("slides.pptx", "slides.pdf", "HIGH"),
+        ]:
+            with self.subTest(before=before, after=after):
+                self.run_id = uuid.uuid4().hex[:8]
+                self.assertEqual(self.move_sample(before, after)[1], [("SIMILAR_CONTENT", confidence)])
+        # Nothing here ever downloads the second file. Otherwise it would be linked to that download, also in the next test run.
+        for before, after in [("report.docx", "other.docx"), ("customers.xlsx", "customers-other.xlsx"), ("tone.mp3", "scan.png")]:
+            with self.subTest(before=before, after=after):
+                self.run_id = uuid.uuid4().hex[:8]
+                self.assertEqual(self.move_sample(before, after)[1], [])
+
+    def test_3c_a_file_without_text_is_followed_while_it_stays_the_same(self):
+        for sample, reason, media_type in [("tone.mp3", "NO_TEXT", "audio/mpeg"), ("scan.pdf", "NO_TEXT", "application/pdf"), ("locked.pdf", "LOCKED", "application/pdf")]:
+            with self.subTest(sample=sample):
+                self.run_id = uuid.uuid4().hex[:8]
+                file, links = self.move_sample(sample, sample)
+                self.assertEqual((file["scan_status"], file["scan_reason"], file["media_type"]), ("HASH_ONLY", reason, media_type))
+                self.assertEqual(links, [("SAME_CONTENT", "HIGH")])
 
     def leak(self, read_first):
         values, marker = new_pans(500), f"marker-{self.run_id}"

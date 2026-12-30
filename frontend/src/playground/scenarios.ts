@@ -1,7 +1,8 @@
-// The four stories, as data. useScenario.ts runs them and ScenarioView.tsx shows them.
+// The five stories, as data. useScenario.ts runs them and ScenarioView.tsx shows them.
 import { HttpError } from '../api/http'
 import { type PromptResult, sendPrompt, simulator } from '../api/simulator'
 import type { SimObject, Step } from '../api/types'
+import type { Prediction } from './rules'
 
 /** What the user can set before a step. A null text means: use the prefilled one. */
 export type Inputs = { keep: number; add: number; pasted: number; text: string | null }
@@ -18,6 +19,8 @@ export type StepDef = {
   button: string
   controls?: 'edit' | 'prompt'
   run: (context: Context) => Promise<Result>
+  /** What should be linked, if that does not depend on the controls. */
+  predicted?: Prediction
   /** This step can give a parent to what an earlier step (by its index) created. */
   relinks?: number
 }
@@ -28,6 +31,7 @@ export const EDIT_FILE_PANS = 100
 const FILE_PANS = 500
 
 export const customersFile = (folder: string): SimObject => ({ bucket: 'prod-data', key: `${folder}/customers.csv` })
+const policyFile = (folder: string): SimObject => ({ bucket: 'prod-data', key: `${folder}/policy.docx` })
 const teamCopy = (folder: string): SimObject => ({ bucket: 'team-data', key: `${folder}/temp.csv` })
 
 const viaS3 = async (request: Promise<Step>): Promise<Result> => {
@@ -87,7 +91,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: 'edit',
     title: 'Edit on a laptop, then upload',
-    summary: 'The file changes where no log can see it. The processor compares the values inside both files to find the source again.',
+    summary: 'The file changes where no log can see it. The processor compares the content of both files to find the source again.',
     steps: [
       xenaUploads(EDIT_FILE_PANS),
       yashDownloads,
@@ -103,6 +107,36 @@ export const SCENARIOS: Scenario[] = [
         button: 'Upload report.csv',
         controls: 'edit',
         run: ({ folder, keep, add }) => viaS3(simulator.edit('yash', customersFile(folder), { bucket: 'team-data', key: `${folder}/report.csv` }, keep, add)),
+      },
+    ],
+  },
+  {
+    id: 'document',
+    title: 'Word file, edited and saved as PDF',
+    summary: 'The new file has another name, another format and other bytes. Only the text inside both files shows where it came from.',
+    steps: [
+      {
+        title: 'Xena uploads policy.docx',
+        explain: 'Puts a Word file with a customer data policy into the private bucket prod-data.',
+        button: 'Upload the Word file',
+        run: ({ folder }) => viaS3(simulator.uploadSample('xena', policyFile(folder), 'policy.docx')),
+      },
+      {
+        ...yashDownloads,
+        run: ({ folder }) => viaS3(simulator.read('yash', policyFile(folder))),
+      },
+      {
+        title: 'Yash edits it and saves it as a PDF',
+        explain: 'On the laptop, “Mumbai” becomes “Chennai”, “thirty days” becomes “sixty days”, and a new paragraph is added. No log exists for this.',
+        button: 'Edit and save as PDF',
+        run: async () => ({ eventId: null }),
+      },
+      {
+        title: 'Yash uploads final.pdf',
+        explain: 'The processor takes the text out of the PDF and compares it with the files that Yash downloaded in the last 24 hours.',
+        button: 'Upload final.pdf',
+        predicted: { link: 'SIMILAR_CONTENT', confidence: 'PROBABLE', reason: 'Most of the text is the same.' },
+        run: ({ folder }) => viaS3(simulator.uploadSample('yash', { bucket: 'team-data', key: `${folder}/final.pdf` }, 'policy-edited.pdf')),
       },
     ],
   },

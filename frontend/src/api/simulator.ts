@@ -2,8 +2,11 @@
 import { postJson, request, withQuery } from './http'
 import type { Person, SimObject, Step } from './types'
 
+export type Sample = 'policy.docx' | 'policy-edited.pdf'
+
 export const simulator = {
   upload: (person: Person, target: SimObject, count: number) => postJson<Step>('/sim/uploads', { person, ...target, count }),
+  uploadSample: (person: Person, target: SimObject, sample: Sample) => postJson<Step>('/sim/uploads', { person, ...target, sample }),
   copy: (person: Person, source: SimObject, target: SimObject) => postJson<Step>('/sim/copies', { person, source, target }),
   read: (person: Person, source: SimObject, hold = false) => postJson<Step>('/sim/reads', { person, source, hold }),
   edit: (person: Person, source: SimObject, target: SimObject, keep: number, add: number) =>

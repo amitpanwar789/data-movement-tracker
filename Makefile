@@ -20,7 +20,7 @@ browser: up  ## the UI in a real browser against the running stack (needs Node 2
 	cd frontend && npm ci && npx playwright install chromium && npm run e2e
 failures: up  ## kill and stop services mid-run, and check that nothing is lost
 	$(PYTHON) e2e/test_failures.py
-monitoring: up  ## cause real failures, and check that the right alerts fire (about 20 minutes)
+monitoring: up  ## cause real failures, and check that the right alerts fire (about 25 minutes)
 	$(PYTHON) e2e/test_monitoring.py
 load: up  ## one minute of load; watch http://localhost:3001
 	docker compose exec -T simulator simulator load s3 -rate 200 -seconds 60
@@ -28,8 +28,7 @@ dlq:  ## list dead letters: where each came from and why, without its content
 	$(KAFKA)/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic activity.v1.dlq --from-beginning --timeout-ms 8000 \
 		--formatter-property print.headers=true --formatter-property print.value=false
 replay-dlq:  ## after fixing the cause, process the dead letters that were not replayed before
-	docker compose exec -T processor java -cp /app/processor.jar -Dloader.main=com.datamovement.processor.ReplayDeadLetters \
-		org.springframework.boot.loader.launch.PropertiesLauncher
+	docker compose exec -T processor java -cp /app/processor.jar com.datamovement.processor.ReplayDeadLetters
 logs:
 	docker compose logs -f processor ai-gateway s3-connector
 down:  ## stop, and delete all stored data

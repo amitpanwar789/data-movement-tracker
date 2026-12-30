@@ -166,6 +166,16 @@ func TestEmptyUpload(t *testing.T) {
 	}
 }
 
+func TestSampleUpload(t *testing.T) {
+	s := newSim(t)
+	for sample, start := range map[string]string{"policy.docx": "PK", "policy-edited.pdf": "%PDF-"} {
+		got := s.post("/sim/uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/`+sample+`","sample":"`+sample+`"}`)
+		if content := string(s.content(got)); !strings.HasPrefix(content, start) || len(content) < 10_000 {
+			t.Errorf("%s: unexpected content of %d bytes", sample, len(content))
+		}
+	}
+}
+
 func TestCopy(t *testing.T) {
 	s := newSim(t)
 	s.upload("play-a1/a.csv", "5")
@@ -338,6 +348,9 @@ func TestBadBodies(t *testing.T) {
 		{"missing person", 400, "reads", `{"source":` + file + `}`},
 		{"unknown bucket", 400, "reads", `{"person":"xena","source":{"bucket":"..","key":"play-a1/a.csv"}}`},
 		{"missing count", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv"}`},
+		{"count and sample", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","count":1,"sample":"policy.docx"}`},
+		{"unknown sample", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","sample":"other.docx"}`},
+		{"sample outside its folder", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","sample":"../server.go"}`},
 		{"negative count", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","count":-1}`},
 		{"count too large", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","count":1001}`},
 		{"fractional count", 400, "uploads", `{"person":"xena","bucket":"prod-data","key":"play-a1/n.csv","count":1.5}`},

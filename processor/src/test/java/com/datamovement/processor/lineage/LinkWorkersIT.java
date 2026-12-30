@@ -1,12 +1,13 @@
 package com.datamovement.processor.lineage;
 
 import static com.datamovement.processor.TestData.pans;
+import static java.util.stream.Collectors.joining;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.datamovement.processor.BackgroundWorkers;
 import com.datamovement.processor.IntegrationTest;
 import com.datamovement.processor.TrackerProperties;
-import com.datamovement.processor.ingest.ScanRetrier;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -45,8 +46,6 @@ class LinkWorkersIT extends IntegrationTest {
     private LineageRepository repository;
     @Autowired
     private LineageService lineage;
-    @Autowired
-    private ScanRetrier scans;
 
     /** Runs the work in a transaction on another thread. */
     private CompletableFuture<Void> inBackground(Runnable work) {
@@ -281,8 +280,8 @@ class LinkWorkersIT extends IntegrationTest {
     @Test
     void theApiNeverSaysNoLinkTooEarly() {
         process(upload("s3:up", "xena", 0, FILE, "v1", pans(0, 20)), read("s3:read", YASH_AWS, 5, FILE, null));
-        LinkWorkers workers = new LinkWorkers(linker, new TrackerProperties("t", "o", "c", "k", 5, 1, null));
-        workers.start();
+        BackgroundWorkers workers = new BackgroundWorkers("linker", 1, linker::linkNext);
+        workers.afterPropertiesSet();
         try {
             for (int i = 0; i < 200; i++) {
                 save(prompt("ai:" + i, 10, "BLOCK", "pan-in-prompt", pans(0, 20)));
@@ -294,7 +293,34 @@ class LinkWorkersIT extends IntegrationTest {
                 assertThat(graph.edges()).as("prompt %d", i).hasSize(1);
             }
         } finally {
-            workers.stop();
+            workers.destroy();
+        }
+    }
+
+    /** The same for files, where the new file, the download and the source arrive in any order, and are read in between. */
+    @Test
+    void theApiNeverSaysNoLinkTooEarlyForFiles() {
+        List<BackgroundWorkers> workers = List.of(new BackgroundWorkers("scanner", 2, scans::scanNext),
+                new BackgroundWorkers("linker", 2, linker::linkNext));
+        workers.forEach(BackgroundWorkers::afterPropertiesSet);
+        try {
+            for (int i = 0; i < 100; i++) {
+                String source = "prod-data/" + i;
+                List<String> events = new ArrayList<>(List.of(
+                        uploadSample("s3:source" + i, "xena", 0, source, "customers.csv"),
+                        read("s3:read" + i, YASH_AWS + i, 5, source, null),
+                        uploadSample("s3:child" + i, YASH_AWS + i, 10, "team-data/" + i, "customers.json")));
+                Collections.shuffle(events);
+                events.forEach(this::saveUnread);
+                UUID id = UUID.fromString(artifactId("s3:child" + i));
+                LineageGraph graph = lineage.getLineage(id);
+                while (graph.pending()) {
+                    graph = lineage.getLineage(id);
+                }
+                assertThat(graph.edges()).as("round %d", i).hasSize(1);
+            }
+        } finally {
+            workers.forEach(BackgroundWorkers::destroy);
         }
     }
 
@@ -331,29 +357,28 @@ class LinkWorkersIT extends IntegrationTest {
         events.forEach(this::process);
         assertThat(count("artifacts WHERE scan_status = 'FAILED'")).isPositive();
         makeLateFilesAvailable();
-        scans.retryDueScans();
         linkAll();
         List<String> expected = everything();
         assertThat(expected).filteredOn(row -> row.startsWith("link")).hasSizeGreaterThan(20);
+        assertThat(expected).filteredOn(row -> row.contains("SIMILAR_CONTENT")).isNotEmpty();
 
         clearTables();
         late.forEach(LinkWorkersIT::removeFile);
         Collections.shuffle(events, new Random(seed));
-        LinkWorkers workers = new LinkWorkers(linker, new TrackerProperties("t", "o", "c", "k", 5, THREADS, null));
-        workers.start();
+        List<BackgroundWorkers> workers = List.of(new BackgroundWorkers("scanner", 4, scans::scanNext),
+                new BackgroundWorkers("linker", THREADS, linker::linkNext));
+        workers.forEach(BackgroundWorkers::afterPropertiesSet);
         try (ExecutorService savers = Executors.newFixedThreadPool(THREADS)) {
             List<CompletableFuture<Void>> saved = events.stream()
-                    .map(event -> CompletableFuture.runAsync(() -> save(event), savers)).toList();
-            makeLateFilesAvailable(); // some are scanned at once now, others on retry, while the rest goes on
-            CompletableFuture<Void> all = CompletableFuture.allOf(saved.toArray(CompletableFuture[]::new));
-            while (!all.isDone() || count("artifacts WHERE scan_status = 'FAILED'") > 0) {
+                    .map(event -> CompletableFuture.runAsync(() -> saveUnread(event), savers)).toList();
+            makeLateFilesAvailable(); // some are read at once now, others on retry, while the rest goes on
+            CompletableFuture.allOf(saved.toArray(CompletableFuture[]::new)).get(60, TimeUnit.SECONDS);
+            await().atMost(Duration.ofSeconds(60)).until(() -> {
                 jdbc.sql("UPDATE artifacts SET next_scan_at = now() WHERE scan_status = 'FAILED'").update();
-                scans.retryDueScans();
-            }
-            all.get(60, TimeUnit.SECONDS);
-            await().atMost(Duration.ofSeconds(60)).until(() -> count("link_todo") == 0);
+                return count("artifacts WHERE scan_status IN ('PENDING', 'FAILED')") == 0 && count("link_todo") == 0;
+            });
         } finally {
-            workers.stop();
+            workers.forEach(BackgroundWorkers::destroy);
         }
         assertThat(everything()).as("seed %d", seed).isEqualTo(expected);
     }
@@ -385,16 +410,17 @@ class LinkWorkersIT extends IntegrationTest {
             int minute = random.nextInt(40) * (random.nextInt(10) == 0 ? 60 : 1);
             int from = random.nextInt(4) * 10;
             List<String> values = pans(from, from + random.nextInt(4) * 10);
+            List<String> lines = values.stream().map(LinkWorkersIT::withText).toList();
             switch (random.nextInt(10)) {
                 case 0, 1, 2 -> {
-                    events.add(upload(id, person, minute, file, "v" + i, values));
+                    events.add(upload(id, person, minute, file, "v" + i, lines));
                     if (random.nextInt(5) == 0 || late.isEmpty()) { // at least one in every round
                         removeFile(file, "v" + i);
-                        late.add(new LateFile(file, "v" + i, values));
+                        late.add(new LateFile(file, "v" + i, lines));
                     }
                 }
                 case 3, 4 -> {
-                    putFile(file, "v" + i, values);
+                    putFile(file, "v" + i, lines);
                     events.add(copy(id, minute, files.get(random.nextInt(files.size())), version, file, "v" + i));
                 }
                 case 5, 6, 7 -> events.add(read(id, person, minute, file, version));
@@ -404,6 +430,12 @@ class LinkWorkersIT extends IntegrationTest {
             }
         }
         return events;
+    }
+
+    /** A table row with enough text to be compared by its content, and not only by the PAN. */
+    private static String withText(String pan) {
+        Random words = new Random(pan.hashCode());
+        return pan + "," + words.ints(4, 0, 1 << 30).mapToObj(Integer::toHexString).collect(joining(" ")) + "," + words.nextInt(3);
     }
 
     private List<String> everything() {

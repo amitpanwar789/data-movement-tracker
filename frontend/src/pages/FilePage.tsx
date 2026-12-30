@@ -49,7 +49,7 @@ function Details({ artifact }: { artifact: Artifact }) {
           <h2>{isFile ? 'About this version' : 'About this prompt'}</h2>
           <dl className="files-facts">
             <Fact name="What was found"><Found item={artifact} /></Fact>
-            {isFile && <Fact name="Scan"><ScanStatus status={artifact.scan_status} /></Fact>}
+            {isFile && <Fact name="Scan"><ScanStatus file={artifact} /></Fact>}
             <Fact name={isFile ? 'Created by' : 'Sent by'}>{artifact.person_id}</Fact>
             <Fact name={isFile ? 'Created' : 'Sent'}><Time at={artifact.created_at} /></Fact>
             {artifact.deleted_at && <Fact name="Status"><Deleted at={artifact.deleted_at} /></Fact>}

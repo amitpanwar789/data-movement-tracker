@@ -77,14 +77,19 @@ services:
     environment:
       KAFKA_BROKERS: kafka:19092
       DB_URL: jdbc:postgresql://postgres:5432/tracker
+      # For real data, set both keys to random secrets, and ALLOW_DEMO_KEYS to false.
       FINGERPRINT_KEY: ${FINGERPRINT_KEY:-local-demo-fingerprint-key}
+      CONTENT_KEY: ${CONTENT_KEY:-local-demo-content-key-that-is-public}
+      ALLOW_DEMO_KEYS: ${ALLOW_DEMO_KEYS:-true}
       CONFIG_DIR: /config
       OBJECTS_DIR: /objects
       KAFKA_CONSUMERS: ${KAFKA_CONSUMERS:-4}
+      SCAN_WORKERS: ${SCAN_WORKERS:-4}
       LINK_WORKERS: ${LINK_WORKERS:-4}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: logstash # JSON, like the other services
-    # Java takes half of this for its data. 0 means no limit, so half of all the memory that Docker has.
+    # Java takes half of this for its data. 0 means no limit, so half of all the memory that Docker has. Each scan
+    # worker has a second Java process that reads the files, with up to 512 MB of its own (SCAN_MEMORY_MB).
     mem_limit: ${PROCESSOR_MEMORY:-0}
     volumes: ["./config:/config:ro", "./runtime/objects:/objects:ro"]
     depends_on:

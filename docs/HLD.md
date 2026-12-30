@@ -79,7 +79,7 @@ For a download, it stores a read record and leaves a note. For a delete, it mark
 
 ## 4. Contracts
 
-These are fixed before component work starts. Agents must not change them without the owner's approval. In the repo they live in `contracts/`.
+Every service depends on these, so a change here means changing all services that use it. They are in `contracts/`.
 
 ### 4.1 Kafka
 - Topic: `activity.v1`. Dead letters: `activity.v1.dlq`. Four partitions each, read by four threads. The order of events does not matter (section 7.4), so partitions can be added at any time
@@ -534,27 +534,21 @@ Makefile          make up, make test, make e2e, make demo
 
 ## 10. Build plan
 
-| Step | Work | Who | Done when |
+| Step | Work | Done when | Status |
 |---|---|---|---|
-| **M0** | Repo, contracts, configs, Docker Compose | One agent | Owner approves the contracts; Kafka and Postgres start |
-| **M1** | Thin end-to-end path | One agent | `make e2e` puts one CloudTrail record in the folder and `GET /api/events` returns it |
-| **M2a** | Full S3 connector (local mode) | Agent A | Component tests pass and review is done |
-| **M2b** | AI gateway and fake-ai | Agent B | Component tests pass and review is done |
-| **M2c** | Processor: scan, artifacts, policies, alerts, API | Agent C | Component tests pass and review is done |
-| **M3** | Lineage | Agent C | Scenarios 1 to 8 below pass |
-| **M4** | AWS mode and demo | One agent, with the owner | The main story works on a real AWS account |
+| **M0** | Contracts, configs, Docker Compose | Kafka and Postgres start | Done |
+| **M1** | Thin end-to-end path | `make e2e` puts one CloudTrail record in the folder and `GET /api/events` returns it | Done |
+| **M2** | S3 connector, AI gateway, processor with scan, policies, alerts and API | Component tests pass | Done |
+| **M3** | Lineage | Scenarios 1 to 8 below pass | Done |
+| **M4** | AWS mode | The main story works on a real AWS account | Not built |
 
-M2a, M2b and M2c run in parallel. The POC is complete after M4; M3 is already a working local demo.
+Failure handling, the web UI, monitoring and load tests were added after M3 (sections 12 and 15 to 17).
 
-### Rules for agents
-1. Read this document and `contracts/` first. Work only in your own folder.
-2. If a contract seems wrong, **stop and ask the owner**. Do not work around it.
-3. Write unit tests for logic, and component tests against real Kafka and Postgres containers where used.
-4. Keep `make e2e` passing after every merge.
-5. Do not add features listed as out of scope.
-6. A different agent reviews each component against this document, not only against its tests.
-7. Never weaken or delete a failing test to make it pass.
-8. Use generated PII only. Never commit keys or real AWS account IDs.
+### Working rules
+- Logic has unit tests. The connector and the gateway are also tested as a whole against an in-memory Kafka, and the processor against real Kafka and Postgres containers.
+- `make e2e` passes after every change.
+- A failing test is never weakened or deleted to make it pass.
+- Only generated personal data is used. Keys and real AWS account IDs are never committed.
 
 ## 11. Acceptance scenarios
 

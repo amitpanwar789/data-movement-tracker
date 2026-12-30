@@ -122,6 +122,8 @@ class Monitoring(unittest.TestCase):
         never = t.upload("xena", "team-data", f"{self.run_id}/never.csv", "", t.now())
         (path.parent.parent / "never.csv" / "v1").unlink()
         t.deliver(never)
+        # Also if this test fails. Otherwise the alert stays, and every later test waits for it to go away.
+        self.addCleanup(t.put_content, "team-data", f"{self.run_id}/never.csv", t.csv(t.pans(3)))
         compose("stop", "fake-ai")
         for _ in range(5):
             self.assertEqual(t.prompt("Hello")[0], 502)
@@ -129,6 +131,8 @@ class Monitoring(unittest.TestCase):
                                     "BEGIN; LOCK TABLE lineage_edges; SELECT pg_sleep(600)"], cwd=t.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(blocker.wait)
         self.addCleanup(sql, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()")
+        t.wait_for("the lock", lambda: sql("SELECT 1 FROM pg_locks WHERE relation = 'lineage_edges'::regclass "
+                                           "AND mode = 'AccessExclusiveLock' AND granted"))
         self.uploads(5)
 
         self.expect("LogsNotUnderstood", "NewDeadLetter", "ProviderFailing", also=["FilesCannotBeScanned"], timeout=60)

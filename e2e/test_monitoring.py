@@ -100,7 +100,8 @@ class Monitoring(unittest.TestCase):
     def test_2_processor_down(self):
         compose("stop", "processor")
         self.uploads(40)
-        self.expect("ProcessorDown", timeout=90)
+        # Both alerts wait a minute. Which one is first depends on when the last event before the stop was processed.
+        self.expect("ProcessorDown", also=["ProcessingStopped"], timeout=90)
         self.expect("ProcessorDown", "ProcessingStopped")
         self.assertEqual(number("sum(tracker:events_waiting)"), 40)
         healthy()
@@ -112,7 +113,7 @@ class Monitoring(unittest.TestCase):
         compose("pause", "postgres")
         self.addCleanup(lambda: "postgres" in compose("ps", "--status", "paused", "--services") and compose("unpause", "postgres"))
         self.uploads(40)
-        self.expect("DatabaseDown", timeout=120)
+        self.expect("DatabaseDown", also=["ProcessingStopped", "DatabaseConnectionsUsedUp"], timeout=120)
         self.expect("DatabaseDown", "ProcessingStopped", also=["DatabaseConnectionsUsedUp"])
         self.assertEqual(query("max(tracker_link_notes_waiting) >= 0"), [], "an old number is shown as if it were true")
         compose("unpause", "postgres")

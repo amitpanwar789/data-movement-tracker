@@ -81,10 +81,11 @@ class Monitoring(unittest.TestCase):
             self.assertEqual(t.prompt("Hello")[0], 200)
         t.wait_for("33 more events", lambda: stored() == before + 33)
         t.wait_for("3 answered prompts", lambda: number('gateway_requests_total{outcome="answered"}') == answered + 3)
-        t.wait_for("an empty queue", lambda: number("sum(tracker:events_waiting)") == 0)
+        # After a fresh start, Prometheus has no number about the queue for some seconds. The comparison gives nothing then.
+        t.wait_for("an empty queue", lambda: query("sum(tracker:events_waiting) == 0"), timeout=60)
         t.get("/api/alerts")
         t.wait_for("the API's times", lambda: query('http_server_requests_seconds_max{uri="/api/alerts"}'))
-        t.wait_for("no links waiting", lambda: number("max(tracker_link_notes_waiting)") == 0)
+        t.wait_for("no links waiting", lambda: query("max(tracker_link_notes_waiting) == 0"))
         self.assertEqual(firing(), self.before)
 
         # Every chart must get data. A wrong name in a query would only show an empty chart.

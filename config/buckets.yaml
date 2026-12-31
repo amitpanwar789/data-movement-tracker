@@ -1,4 +1,4 @@
-# "public" is only a label in the POC. Unlisted buckets are treated as private.
+# "public" is only a label, so no real bucket has to be exposed. Unlisted buckets are treated as private.
 buckets:
   prod-data: private
   team-data: private

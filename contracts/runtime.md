@@ -17,6 +17,7 @@ Ports, environment variables and files shared by the services. `docs/HLD.md` sec
 - `fake-ai` also serves `GET /requests`: `{"count": N, "bodies": ["..."]}` with the raw bodies it received, oldest first, last 200 kept. Tests use it to prove what did and did not leave the gateway.
 - Config files: `identities.yaml`, `buckets.yaml` and `policies.yaml` (processor); `policies.yaml` and `gateway-keys.yaml` (gateway). Unknown keys or values in a policy, or a missing required variable, stop the service at startup.
 - Inbox: the connector processes `*.json` directly inside `INBOX_DIR` in filename order, each filename once per process. Writers must create a temporary name and rename it. A malformed file is logged (name only) and skipped; a Kafka failure is retried on the next poll, never skipped.
+- `PROCESSOR_MEMORY` limits the container of each processor in Docker Compose. Java takes 40% of it, and the reader processes need `SCAN_WORKERS` times `SCAN_MEMORY_MB` in addition.
 - Docker Compose creates `activity.v1` and `activity.v1.dlq` with four partitions each. `PARTITIONS` sets another number; existing topics only grow. Services do not create topics.
 - A dead letter is the original key and value, plus the headers `dlq-reason` (error type, never its text) and `dlq-source` (`topic-partition@offset`).
 - Object content is at `OBJECTS_DIR/{bucket}/{key}/{version_id}`, written before its event.

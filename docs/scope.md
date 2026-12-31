@@ -2,7 +2,7 @@
 
 This document sets the boundary of the project: what it must do well first, and what waits.
 
-**Status:** the first three steps of the [order of work](#order-of-work) are built and tested. The fourth, a real AWS account, is next.
+**Status:** the first three steps of the [order of work](#order-of-work) are built and tested. The fourth, a real AWS account, is planned and has not been started.
 
 ## The problem
 
@@ -64,6 +64,10 @@ A file that cannot be read stays at level 1, and the UI says why: no text, locke
 | 5. Turn each piece into a number | The first 8 bytes of its HMAC-SHA256, with a secret key. The text is never stored |
 | 6. Compare | Count the numbers that both files have |
 | 7. Decide | 87% of `final.pdf` is in `policy.docx`, and nothing of it is in `trip.docx`. So `policy.docx` is the probable source |
+
+The Playground shows this example, without `trip.docx`, as the story "Word file, edited and saved as PDF":
+
+![The path from policy.docx to final.pdf, with the evidence for the link](images/edited-file.png)
 
 Two shares are calculated, because they answer different questions:
 
@@ -132,7 +136,7 @@ Without the key, the numbers say nothing about the text. **With the key and the 
 
 Files come from anybody, and a broken or malicious one can use up all memory or never finish.
 
-- Text is taken out and cleaned in **separate processes**, which are stopped after 30 seconds and may use 256 MB each. They get no passwords and no keys.
+- Text is taken out and cleaned in **separate processes**, which are stopped after 30 seconds and may use 256 MB each. They get no passwords and no keys, but they run as the same user as the processor. So they protect against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
 - If a file is too slow, or its process dies, it is tried again, at most three times. After that, only its hash is used.
 - An event is stored first, and its file is read afterwards by other threads, outside any database transaction. So a slow file never stops the events behind it.
 - Limits: 50 MB for a file, 10 million characters of text, 200 MB unpacked from one archive. A larger file still gets its hash.
@@ -172,6 +176,6 @@ So a link always means "this person downloaded a file that shares this much cont
 | 1. Track every file type at level 1 | Done |
 | 2. Compare content at level 2, and stop depending on personal data for links | Done |
 | 3. Limit the time and memory for reading a file, outside the database transaction | Done |
-| 4. Run with real S3 events | Next |
+| 4. Run with real S3 events | Planned |
 
 **Done means:** a test with real files for each row of the tables above, unrelated files that are not linked, and the same links whatever the order in which events arrive. The tests are in `SimilarFilesTest`, `FileTypesIT`, `ArrivalOrderIT` and `e2e/test_e2e.py`.

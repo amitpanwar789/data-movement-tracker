@@ -1,32 +1,48 @@
-# Data Movement Tracker: High-Level Design (POC)
+# High-Level Design
 
-**Status:** implemented in local mode (M0 to M3), with failure handling (section 12) added after the POC. AWS mode (M4) is not built. Shared ports and settings are in `contracts/runtime.md`.
+This document explains how Data Movement Tracker works and why it was built this way. [README](../README.md) shows how to run it, [scope.md](scope.md) sets the boundary of the project, and [contracts/runtime.md](../contracts/runtime.md) lists all ports and settings.
+
+**Status:** everything described here is built and tested with generated data on one machine, except the AWS mode, which is marked as planned.
+
+**Contents**
+
+1. [Goal](#1-goal)
+2. [Architecture](#2-architecture)
+3. [Main flows](#3-main-flows)
+4. [Contracts](#4-contracts): events, detection rules, configuration, database, APIs
+5. [Basic decisions](#5-basic-decisions)
+6. [S3 connector](#6-s3-connector)
+7. [Lineage](#7-lineage)
+8. [Processor details](#8-processor-details)
+9. [Repository layout](#9-repository-layout)
+10. [Milestones](#10-milestones)
+11. [Acceptance scenarios](#11-acceptance-scenarios)
+12. [Failure handling](#12-failure-handling)
+13. [Next steps](#13-next-steps)
+14. [AWS setup (planned)](#14-aws-setup-planned)
+15. [Web UI](#15-web-ui)
+16. [Monitoring](#16-monitoring)
+17. [Capacity and bottlenecks](#17-capacity-and-bottlenecks)
 
 ## 1. Goal
 
-Track sensitive data as it moves through AWS S3 and into AI prompts, and explain each alert with the path the data took.
+Follow files as they move through AWS S3 and into AI prompts, and explain each alert with the path that the data took.
 
-**The POC must prove one story:**
+**The main story:**
 
-> X uploads `customers.csv`. Y downloads it, edits it on a laptop and pastes 40 rows into an AI prompt. The gateway blocks the prompt, and the alert says the data probably came from `prod-data/customers.csv`, which Y downloaded earlier.
+> Xena uploads `customers.csv`. Yash downloads it, edits it on a laptop and pastes 40 rows into an AI prompt. The gateway blocks the prompt, and the alert says that the data probably came from `prod-data/customers.csv`, which Yash downloaded earlier.
 
-We never see Y's laptop. We see the download, then compare what comes back with what Y downloaded.
+We never see the laptop. We see the download, and then compare what comes back with what was downloaded.
 
-The project now concentrates on lineage for files in S3. [scope.md](scope.md) sets that boundary, and explains how the content of two files is compared. The lists below describe the first version.
-
-### In scope of the first version
-- S3 upload, download, copy and delete events, taken from CloudTrail records
-- AI gateway that allows, redacts or blocks prompts
-- Detection of Indian PAN, Aadhaar and card numbers in CSV, JSON and TXT files (now in every file whose text can be read)
-- Lineage for direct copies, identical re-uploads and modified re-uploads
+**What it covers**
+- S3 uploads, downloads, copies and deletes, taken from CloudTrail records
+- Where a file came from: direct copies, unchanged uploads, and edited files in the same or another format
+- An AI gateway that allows, redacts or blocks prompts
+- Detection of Indian PAN, Aadhaar and card numbers, in prompts and in every file whose text can be read
 - Two policies: PANs in a prompt, and a sensitive file in a public bucket
-- REST API to read events, artifacts, lineage and alerts
-- Web UI with a Playground (added after the first POC, see section 15)
+- A REST API and a web UI for events, files, lineage and alerts
 
-### Out of scope for the POC (see section 13)
-Kubernetes, API login, streaming AI responses, bulk-download policy, detecting a bucket being made public, laptop agent, browser extension.
-
-Do not build these early. Section 5 lists the few design choices that must be right now because they are costly to change later.
+**What it does not cover:** login for the API and the UI, streaming AI answers, detecting that a bucket was made public, and an agent on laptops. [scope.md](scope.md#out-of-scope-for-now) and [section 13](#13-next-steps) say what may come later.
 
 ## 2. Architecture
 
@@ -52,12 +68,12 @@ User (gateway key) ---> | 2. ai-gateway      |--+   +---------+   |    Boot     
 | **ai-gateway** (Go) | Identifies the user, scans the prompt, applies policy, publishes an event, forwards the request | Compute lineage, touch Postgres, call the processor |
 | **processor** (Java) | Stores events, fetches and reads files, stores codes of their content, builds lineage, applies S3 policies, raises alerts, serves the API | Call the AI provider |
 | **fake-ai** (Go, tiny) | Returns a fixed chat reply for local tests | Anything else |
-| **frontend** (React) | Shows alerts, activity, files and lineage; the Playground runs demo scenarios | Hold any logic that decides lineage or alerts |
+| **frontend** (React) | Shows alerts, activity, files and lineage; the Playground runs demo stories | Decide anything about lineage or alerts |
 | **simulator** (Go, demo only) | Stands in for AWS: writes generated files and CloudTrail logs | Talk to Kafka, Postgres or the processor |
 
 The processor is one deployable service with separate packages: `ingest`, `scan`, `lineage`, `policy`, `api`.
 
-**Stack:** current stable Go; Java 21; current stable Spring Boot; Postgres 16 or later with Flyway; Kafka in single-node KRaft mode; Docker Compose. Pin exact versions in the repo.
+**Stack:** Go 1.27; Java 21 with Spring Boot 4.2; Apache Tika for reading documents; Postgres 16 with Flyway; one Kafka 4.4 broker in KRaft mode; React 19 with TypeScript; Prometheus and Grafana; Docker Compose.
 
 ## 3. Main flows
 
@@ -143,7 +159,7 @@ Every service depends on these, so a change here means changing all services tha
 - `policy_id` is null when the decision is `ALLOW`.
 - The example is shortened. A real blocked prompt would list at least five fingerprints.
 - `raw_id` uses the key's **name**, never the secret key.
-- Truncate `redacted_text` to 2,000 characters, after redaction.
+- `redacted_text` is cut to 2,000 characters, after redaction.
 
 ### 4.4 Detection rules
 
@@ -195,7 +211,7 @@ people:
 
 The processor does this mapping. An unknown `raw_id` is used as the person ID unchanged.
 
-`config/buckets.yaml` labels buckets. "Public" is a **label** in the POC, so no real bucket has to be exposed.
+`config/buckets.yaml` labels buckets. "Public" is only a **label**, so no real bucket has to be exposed.
 
 ```yaml
 buckets:
@@ -232,7 +248,7 @@ policies:
 
 ### 4.7 Database
 
-Only the processor uses the database.
+Only the processor uses the database. Flyway creates it from the files in `processor/src/main/resources/db/migration`. The result is:
 
 ```sql
 CREATE TABLE events (
@@ -272,6 +288,8 @@ CREATE TABLE artifacts (
 CREATE INDEX artifacts_next_scan ON artifacts ((scan_status = 'FAILED'), next_scan_at) WHERE next_scan_at IS NOT NULL;
 CREATE INDEX artifacts_person_time ON artifacts (person_id, created_at);
 CREATE INDEX artifacts_copy_source ON artifacts (copy_source_bucket, copy_source_key);
+-- Finds the versions of a file next to a given one.
+CREATE INDEX artifacts_versions ON artifacts (bucket, object_key, created_at, event_id);
 
 CREATE TABLE findings (
   artifact_id    UUID NOT NULL REFERENCES artifacts(id),
@@ -295,7 +313,7 @@ CREATE TABLE content_codes (
   kind        TEXT NOT NULL CHECK (kind IN ('TEXT', 'TABLE')),
   key_id      TEXT NOT NULL,
   divisor     INT NOT NULL, -- large files keep only the codes that are multiples of this
-  codes       BYTEA NOT NULL,
+  codes       BYTEA STORAGE EXTERNAL NOT NULL, -- not compressed, because codes look like random bytes
   PRIMARY KEY (artifact_id, kind, key_id)
 );
 
@@ -309,9 +327,10 @@ CREATE TABLE object_reads (
   read_at    TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX object_reads_person_time ON object_reads (person_id, read_at);
-CREATE INDEX object_reads_object ON object_reads (bucket, object_key);
+-- A busy file has thousands of versions and reads. This finds the reads between two versions without looking at all of them.
+CREATE INDEX object_reads_file_time ON object_reads (bucket, object_key, read_at);
 
--- One parent per child in the POC.
+-- One parent for each child.
 CREATE TABLE lineage_edges (
   child_id   UUID PRIMARY KEY REFERENCES artifacts(id),
   parent_id  UUID NOT NULL REFERENCES artifacts(id),
@@ -340,31 +359,23 @@ CREATE INDEX events_deletes ON events ((payload -> 'resource' ->> 'bucket'), (pa
 -- Notes for the linking workers. A note is saved in the same transaction as its event, and deleted in
 -- the same transaction as the link it leads to, so neither a crash nor a race can lose a link.
 CREATE TABLE link_todo (
-  id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  note_type TEXT NOT NULL CHECK (note_type IN ('ARTIFACT_CREATED', 'FILE_READ')),
-  event_id  TEXT NOT NULL REFERENCES events(event_id),
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  note_type  TEXT NOT NULL CHECK (note_type IN ('ARTIFACT_CREATED', 'FILE_READ')),
+  event_id   TEXT NOT NULL REFERENCES events(event_id),
   -- Empty at first. A note that affects several items is replaced by one note for each of them.
-  item_id   UUID REFERENCES artifacts(id),
-  attempts  INT NOT NULL DEFAULT 0,
-  run_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  item_id    UUID REFERENCES artifacts(id),
+  attempts   INT NOT NULL DEFAULT 0,
+  run_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- When the event was stored. run_at cannot tell how long a note has waited, because it moves on after a failure.
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+) WITH (
+  -- Taking the next note passes over the notes deleted since the last cleaning. By default, Postgres cleans
+  -- a table only after a fifth of it has changed.
+  autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 1000, autovacuum_vacuum_cost_delay = 0
 );
 CREATE INDEX link_todo_next ON link_todo ((item_id IS NOT NULL), run_at, id);
 CREATE INDEX link_todo_event ON link_todo (event_id);
 CREATE INDEX link_todo_item ON link_todo (item_id) WHERE item_id IS NOT NULL;
-
--- When the event was stored. run_at cannot tell how long a note has waited, because it moves on after a failure.
-ALTER TABLE link_todo ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now();
-
--- A file that is written and read all day has thousands of versions and reads. These indexes find the
--- neighbours of one version, and the reads between two versions, without looking at all of them.
-CREATE INDEX artifacts_versions ON artifacts (bucket, object_key, created_at, event_id);
-CREATE INDEX object_reads_file_time ON object_reads (bucket, object_key, read_at);
-DROP INDEX object_reads_object;
-
--- Taking the next note passes over the notes deleted since the last cleaning. By default Postgres cleans
--- a table only after a fifth of it has changed.
-ALTER TABLE link_todo SET (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 1000,
-                           autovacuum_vacuum_cost_delay = 0);
 ```
 
 ### 4.8 Processor API
@@ -382,11 +393,12 @@ ALTER TABLE link_todo SET (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum
 | `GET /api/alerts/{id}` | One alert with its lineage |
 | `GET /api/policies` | The active rules |
 
-Lineage is read when requested, so an existing alert shows its path as soon as a late event supplies the link.
+Lineage is read when requested, so an existing alert shows its path as soon as a late event supplies the link. `pending` is true while a link may still be added (section 7.4). `contracts/openapi.yaml` describes every field.
 
 ```json
 {
   "artifact_id": "33333333-3333-4333-8333-333333333333",
+  "pending": false,
   "nodes": [
     { "id": "11111111-1111-4111-8111-111111111111", "kind": "S3_OBJECT", "label": "prod-data/customers.csv", "person_id": "xena", "created_at": "2027-01-04T10:00:00Z" },
     { "id": "33333333-3333-4333-8333-333333333333", "kind": "PROMPT", "label": "AI prompt", "person_id": "yash", "created_at": "2027-01-04T10:17:00Z" }
@@ -410,25 +422,27 @@ Lineage is read when requested, so an existing alert shows its path as soon as a
 | Case | Response |
 |---|---|
 | Unknown gateway key | 401 |
-| `stream: true`, or non-text content | 400, not supported in the POC |
+| `stream: true`, or content that is not text | 400, not supported |
 | Blocked by policy | 403 with `{"error":{"type":"policy_violation","policy_id":"pan-in-prompt","message":"..."}}` |
 | Scan error, or Kafka publish fails | 503, **and the prompt is not forwarded** |
 | Allowed or redacted | The provider's response, unchanged |
 
 - Once a prompt is recorded, the response has its event ID in the `X-Event-Id` header, so a caller can find it in the processor API.
-- Scan every message in the request, including system messages.
-- Accept only fields that are scanned or harmless; reject any other field with 400, so text cannot bypass the scan. Always forward the re-encoded request, never the original bytes.
-- Replace the gateway key with the provider key before forwarding.
+- Every message in the request is scanned, including system messages.
+- Only fields that are scanned or harmless are accepted. Any other field leads to 400, so text cannot bypass the scan. The gateway forwards the request as it has understood it, never the original bytes.
+- The gateway key is replaced with the provider key before forwarding.
 - Set the provider with `UPSTREAM_BASE_URL` and `UPSTREAM_API_KEY`. The default is `fake-ai`. A provider without an OpenAI-compatible endpoint needs a small adapter.
 
-## 5. Decisions that must be right from day one
+## 5. Basic decisions
 
-1. **Duplicates are harmless.** Insert the event with `ON CONFLICT DO NOTHING`; if nothing was inserted, stop. One event's database changes share one transaction.
-2. **No reliance on arrival order.** Use `occurred_at` for logic, never `received_at`.
+These would be costly to change later, so they were made first.
+
+1. **Duplicates are harmless.** An event is inserted with `ON CONFLICT DO NOTHING`. If nothing was inserted, the processor stops there. All database changes for one event share one transaction.
+2. **The order of arrival does not matter.** All logic uses `occurred_at`, never `received_at`.
 3. **No raw PII** in Kafka, Postgres, logs or error messages.
 4. **Fail closed.** If the gateway cannot scan or record a prompt, it does not send it.
-5. **Acknowledge last.** Commit a Kafka offset after the database commit. In AWS mode, delete an SQS message after Kafka confirms the events.
-6. **Swappable inputs.** `RecordSource` (folder or SQS) in the connector and `ObjectStore` (folder or S3) in the processor are interfaces.
+5. **Confirm last.** A Kafka offset is committed after the database commit. In AWS mode, an SQS message will be deleted after Kafka has confirmed its events.
+6. **Inputs can be exchanged.** `RecordSource` in the connector and `ObjectStore` in the processor are interfaces. Today both use a local folder. SQS and S3 will be the second implementation.
 
 ## 6. S3 connector
 
@@ -440,18 +454,16 @@ Lineage is read when requested, so an existing alert shows its path as soon as a
 | `GetObject` | `OBJECT_READ` |
 | `CopyObject` | `OBJECT_COPIED` |
 | `DeleteObject` | `OBJECT_DELETED` |
-| Anything else | Ignore, and log the name at debug level |
+| Anything else | Ignored, and its name is logged at debug level |
 
-- Skip records that contain an `errorCode`, since the action failed.
-- Skip principals listed in `IGNORED_PRINCIPALS`. **The processor's own role must be listed**, or each scan creates a new read event.
-- The copy source may be URL-encoded and may include a version ID. Decode it carefully.
-- Large files uploaded in parts produce different event names. The POC does not support them, so keep demo files under 5 MB.
+- Records with an `errorCode` are skipped, because the action failed.
+- Records of the principals in `IGNORED_PRINCIPALS` are skipped. **In AWS mode, the processor's own role must be listed**, or each file that it reads creates a new read event.
+- The copy source may be URL-encoded and may include a version ID.
+- Large files that are uploaded in parts produce other event names, and are not supported yet.
 
-**Local mode:** read CloudTrail-format JSON files (`{"Records": [...]}`) from `INBOX_DIR`, in filename order, and publish them.
+**Local mode (built):** the connector reads JSON files in the format of CloudTrail (`{"Records": [...]}`) from `INBOX_DIR`, in the order of their names, and publishes them.
 
-**AWS mode:** CloudTrail writes logs to a separate log bucket. That bucket notifies SQS. The connector reads the message, downloads the gzipped log and publishes its records.
-
-> Before writing the mapper for AWS mode, capture one real record of each type and save it, with account details removed, as a test fixture. Confirm field names against those records, not from memory.
+**AWS mode (planned):** CloudTrail writes its logs to a separate bucket. That bucket notifies SQS. The connector reads the message, downloads the gzipped log and publishes its records. The first step will be to capture one real record of each type, and to check the field names against them.
 
 ## 7. Lineage
 
@@ -466,12 +478,12 @@ public interface LineageService {
 Events are **saved first, then read, then linked**. Saving an upload leaves work for the scan workers. When a file was read, or a download or prompt was saved, a note goes into the table `link_todo`. Linking workers handle the notes, normally well under a second later.
 
 ### 7.1 Finding a file version
-If a version ID is known, use it. Otherwise use the newest version of that bucket and key with `created_at <= occurred_at` of the read or copy. If none exists yet, make no link; a later event will trigger another attempt.
+If the version ID is known, it is used. Otherwise it is the newest version of that bucket and key with `created_at <= occurred_at` of the read or copy. If there is none yet, no link is made, and a later event leads to another attempt.
 
 ### 7.2 Choosing the parent
-**Direct copy:** if the child has a copy source, link to it as `DIRECT_COPY`, `CERTAIN`. Do not try the other methods.
+**Direct copy:** if the child has a copy source, it is linked to it as `DIRECT_COPY`, `CERTAIN`. The other methods are not tried.
 
-**Otherwise**, gather candidates: files this person read in the 24 hours before the child was created. The parent must have been created before the child. Then compare each one with the child:
+**Otherwise**, the candidates are the files that this person read in the 24 hours before the child was created. The parent must have been created before the child. Each one is compared with the child:
 
 | Strength | Condition | Link |
 |---|---|---|
@@ -488,12 +500,12 @@ The strongest match wins. Within the same strength: the larger share of the chil
 The codes of two files are compared in Java (`Overlap.java`), by walking through both sorted lists once. Only a few candidates are in memory at a time, because a busy account can have read thousands of files.
 
 ### 7.3 Evidence
-Store why the link was made: the read event and its time, what was compared (text, table or personal data), the counts, and the shares.
+Each link stores why it was made: the read event and its time, what was compared (text, table or personal data), the counts, and the shares.
 
 ### 7.4 Notes and linking workers
 Recalculating a child replaces its existing edge, so repeating it is safe.
 
-| Note | Left when | Recalculate |
+| Note | Left when | What is calculated again |
 |---|---|---|
 | `ARTIFACT_CREATED` | A file was read, or that failed, or a prompt is stored | That artifact. For a file, also the copies of exactly this version, and what people created within 24 hours after they read exactly this version |
 | `FILE_READ` | A download is stored | What this person created within 24 hours after it, if the file that was read alone would be enough for a link |
@@ -514,11 +526,11 @@ So a transaction never links more than one item. This matters for a busy account
 The lineage answer has a field `pending`. It is true while one of the shown files, or a file that this person downloaded, is not read yet, while a note waits for one of the shown items, or a download by the same person has not been looked at yet. The UI then says "Looking for the source" instead of "No source is known".
 
 ### 7.5 Reading the graph
-Use a recursive SQL query upwards and downwards from the artifact, with a depth limit of 20.
+A recursive SQL query goes upwards and downwards from the artifact, up to 20 steps each.
 
 ### 7.6 Known limits
 - [What the comparison of content cannot recognise](scope.md#what-it-cannot-recognise)
-- A file made from two sources shows only one parent.
+- A file made from two sources shows only one parent, the strongest match.
 - A person who gets the file outside S3, such as by email, has no read record and is not linked.
 - Files uploaded before tracking started are unknown.
 - Values split across two prompt messages or two text parts of one message, joined to other text by an underscore, or written with unusual separators are not detected.
@@ -528,59 +540,57 @@ Use a recursive SQL query upwards and downwards from the artifact, with a depth 
 
 ## 8. Processor details
 
-- **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Reject paths that escape the root folder.
+- **Local object store:** `OBJECTS_DIR/{bucket}/{key}/{version_id}`. Paths that lead out of the root folder are rejected.
 - **Scan workers** (`ScanQueue.java`) take the next file with `FOR UPDATE SKIP LOCKED`, and read it without an open transaction. A worker claims a file for 30 seconds and keeps extending that, so after a crash another worker takes over soon. Files that failed before come last.
-- **Reading a file:** `FileScanner` downloads it to a temporary file and calculates the hash on the way, however large it is. Up to 50 MB go to a **reader process** (`ReaderProcess`, one for each worker), a second Java process that runs Tika. Not only reading but also cleaning the text happens there, because both can take for ever for a malicious file. The process is stopped after 30 seconds and has 256 MB of its own. It gets no environment variables, so no password or key. It runs as the same user, though: this protects against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
+- **Reading a file:** `FileScanner` downloads it to a temporary file and calculates the hash on the way, however large it is. Up to 50 MB go to a **reader process** (`ReaderProcess`, one for each worker), a second Java process that runs Tika. Not only reading but also cleaning the text happens there, because both can take forever for a malicious file. The process is stopped after 30 seconds and has 256 MB of its own. It gets no environment variables, so no password or key. It runs as the same user, though: this protects against broken files and simple attacks, not against somebody who can run code through a mistake in a parser.
 - **Three attempts:** a file that was too slow, or whose reader or service died, is tried again, because a busy machine or a restart can be the reason. After three times, only its hash is used. A failed download does not count.
-- **Temporary files** are in one folder, which is emptied at the next start in case of a crash
+- **Temporary files** are in one folder, which is emptied at the next start in case of a crash.
 - **Files whose text cannot be read** get the status `HASH_ONLY` with a reason. They are still linked while they stay unchanged.
 - **Confirming to Kafka** happens after every 10 events. After a crash, up to 10 are delivered again, which changes nothing.
 - **Settings:** `KAFKA_CONSUMERS`, `SCAN_WORKERS` and `LINK_WORKERS` are the numbers of threads, 4 each. The database pool (`DB_POOL_SIZE`, 20) must be larger than all of them together.
-- **Failed fetch:** set the status to `FAILED`, and try again later (section 12).
-- **Unreadable Kafka message:** move it to the dead-letter topic, log its offset without its content, and continue.
-- **Prompt artifacts:** copy findings and fingerprints from the event and set `scan_status` to `SCANNED`.
+- **Failed fetch:** the status is `FAILED`, and the file is tried again later (section 12).
+- **Unreadable Kafka message:** it moves to the dead-letter topic. Its offset is logged, but not its content.
+- **Prompts** are not scanned again. Their findings and fingerprints come with the event.
 
 ## 9. Repository layout
 
 ```
-contracts/        event.schema.json, pii-test-cases.json, openapi.yaml, simulator.yaml
-config/           identities.yaml, buckets.yaml, policies.yaml
-s3-connector/     Go
-ai-gateway/       Go
-fake-ai/          Go
-processor/        Java, includes the Flyway migrations
-simulator/        Go, demo only
-frontend/         React, with its own browser tests in frontend/e2e
-monitoring/       alert rules with their tests, and the Grafana dashboard
-e2e/              end-to-end tests, CloudTrail fixtures and sample files
-docs/HLD.md       this document
-docs/scope.md     what the project does first, and what waits
-docs/resilience-and-load-testing.md   what was broken on purpose, and how the system reacted
+s3-connector/        Go
+ai-gateway/          Go
+processor/           Java, with the database migrations
+frontend/            React, with its browser tests in frontend/e2e
+simulator/, fake-ai/ Go, stand-ins for AWS and the AI provider, only for demos and tests
+contracts/           event.schema.json, openapi.yaml, simulator.yaml, runtime.md, pii-test-cases.json
+config/              identities.yaml, buckets.yaml, policies.yaml, gateway-keys.yaml
+monitoring/          Prometheus settings, alert rules with their tests, and the Grafana dashboard
+e2e/                 the demo, and the tests against the running system
+runtime/             local folders that stand in for S3 and for the CloudTrail log bucket
+docs/                this document, scope.md, resilience-and-load-testing.md
 docker-compose.yml
-Makefile          make up, make test, make e2e, make demo
+Makefile             make up, demo, test, e2e, browser, failures, monitoring, load, dlq, replay-dlq, logs, down
 ```
 
-## 10. Build plan
+## 10. Milestones
 
-| Step | Work | Done when | Status |
-|---|---|---|---|
-| **M0** | Contracts, configs, Docker Compose | Kafka and Postgres start | Done |
-| **M1** | Thin end-to-end path | `make e2e` puts one CloudTrail record in the folder and `GET /api/events` returns it | Done |
-| **M2** | S3 connector, AI gateway, processor with scan, policies, alerts and API | Component tests pass | Done |
-| **M3** | Lineage | Scenarios 1 to 8 below pass | Done |
-| **M4** | AWS mode | The main story works on a real AWS account | Not built |
+| Step | Work | Status |
+|---|---|---|
+| **M0** | Contracts, configuration, Docker Compose | Done |
+| **M1** | A thin path from one CloudTrail record to the API | Done |
+| **M2** | S3 connector, AI gateway, and the processor with scan, policies, alerts and API | Done |
+| **M3** | Lineage | Done |
+| **After M3** | Failure handling (section 12), web UI (15), monitoring (16), load tests (17) | Done |
+| **Content** | Every file type is followed, and files are compared by their content ([scope.md](scope.md)) | Done |
+| **M4** | AWS mode: the main story on a real AWS account | Planned |
 
-Failure handling, the web UI, monitoring and load tests were added after M3 (sections 12 and 15 to 17).
-
-### Working rules
+**How it is tested**
 - Logic has unit tests. The connector and the gateway are also tested as a whole against an in-memory Kafka, and the processor against real Kafka and Postgres containers.
-- `make e2e` passes after every change.
-- A failing test is never weakened or deleted to make it pass.
+- The running system is tested from outside: whole stories, the UI in a browser, crashes and outages, and the alerts of the monitoring.
+- GitHub runs all of these tests after every push.
 - Only generated personal data is used. Keys and real AWS account IDs are never committed.
 
 ## 11. Acceptance scenarios
 
-These are the end-to-end tests. They live in `e2e/`.
+These are the end-to-end tests in `e2e/test_e2e.py`. X, Y and Rahul are three people.
 
 | # | Scenario | Expected |
 |---|---|---|
@@ -594,8 +604,8 @@ These are the end-to-end tests. They live in `e2e/`.
 | 6 | Y reads the file, then uploads a file with 300 unrelated PANs | No link |
 | 7 | The same CloudTrail file is processed twice | No duplicate events, artifacts or alerts |
 | 8 | A prompt has no sensitive data | Forwarded; no alert |
-
-Also check that no raw test PII appears in Kafka messages, Postgres or service logs.
+| 8b | A prompt has card and Aadhaar numbers, but breaks no policy | Forwarded; the stored text is redacted |
+| 9 | After all of these | No raw personal data in Kafka, Postgres or the logs |
 
 ## 12. Failure handling
 
@@ -610,13 +620,13 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 | A message fails for another reason that is not an outage | It is tried 4 times, then goes to `activity.v1.dlq`. |
 | The dead-letter topic is unavailable | The message stays on the main topic and is tried again. |
 | A file cannot be fetched, or nothing arrives for 60 seconds | The status is `FAILED`. It is tried again after 5 seconds, then less and less often, at most hourly, until it works. When it works, the missing alert and links are added. |
-| A file makes the reader process hang or use too much memory | Only that process is stopped, and the next file gets a new one. The file is still tracked by its hash. |
+| A file makes the reader process hang or use too much memory | Only that process is stopped, and the next file gets a new one. A file that was too slow is tried three times. Then it is tracked by its hash alone. |
 | The processor stops while it reads a file | Another worker reads the file again after about 30 seconds. |
-| The Kafka consumer stops for ever | The processor exits, so that Docker starts a new one. |
+| The Kafka consumer stops forever | The processor exits, so that Docker starts a new one. |
 
-**Outage or bad message?** This decision matters most. If an outage counted as a bad message, a short database problem would empty the topic into the dead-letter topic. If a bad message counted as an outage, it would block the topic for ever. So only database errors caused by the data itself (SQLState classes 22, 23 and 54) count as the message's fault, and every other database error counts as an outage.
+**Outage or bad message?** This decision matters most. If an outage counted as a bad message, a short database problem would empty the topic into the dead-letter topic. If a bad message counted as an outage, it would block the topic forever. So only database errors caused by the data itself (SQLState classes 22, 23 and 54) count as the message's fault, and every other database error counts as an outage.
 
-**Working in parallel.** Four threads save events, four workers read files and four workers add links, in every instance of the processor. An earlier version took one global lock for every write. These rules replaced it:
+**Working in parallel.** Four threads save events, four workers read files and four workers add links, in every instance of the processor. An earlier version took one global lock forevery write. These rules replaced it:
 
 | What could go wrong | What prevents it |
 |---|---|
@@ -625,23 +635,23 @@ Also check that no raw test PII appears in Kafka messages, Postgres or service l
 | An upload and the delete of the same file do not see each other, so `deleted_at` stays empty | A lock per file (`pg_advisory_xact_lock` on bucket and key) for uploads, copies and deletes |
 | The same event is saved twice | The primary key of `events`. The second transaction waits, then stops |
 | Two workers finish the same scan | The update applies only while the scan status is still `PENDING` or `FAILED` |
-| Two transactions wait for each other for ever | A worker locks only one item, and changes to one file wait for the lock of that file. If it happens anyway, Postgres stops one and it is tried again |
+| Two transactions wait for each other forever | A worker locks only one item, and changes to one file wait for the lock of that file. If it happens anyway, Postgres stops one and it is tried again |
 
 **What this does not cover**
 - Kafka and Postgres each run as one copy on one machine. If its disk is lost, the data is lost. In production, use three Kafka brokers (`min.insync.replicas=2`; producers already wait for all replicas) and a replicated Postgres.
 - Kafka keeps events for 7 days, so the processor must not be down for longer.
 - If Postgres accepts a query and then never answers, the processor waits 5 minutes before it retries.
 - While Postgres is down, later events wait.
-- After an upgrade to this version, all stored files are read again before new ones. Until that is done, alerts for new files are late.
+- After an upgrade from a version that did not compare content, all stored files are read again before new ones. Until that is done, alerts for new files are late.
 - Very large files need memory. Eight files of 9 to 45 MB, two of them with 880,000 PANs, were read four at a time in a container with 2 GB: it took about 75 seconds and at most 1.8 GB. With 1.5 GB, the processor crashed once and then went on by itself. With less than 2 GB, set `SCAN_WORKERS` lower.
-- An older version of the processor leaves no notes. Never run it next to this one; stop it first, as Docker Compose does.
+- Old versions of the processor leave no notes for the workers. Never run one next to this version; stop it first, as Docker Compose does.
 - During a burst, events are saved faster than they are linked. Alerts are not affected, but links appear later. The dashboard shows how many notes wait, and the oldest one's age.
 - After a gateway timeout, the prompt may be recorded although it was not sent. The caller gets a 503.
 - Docker does not restart a service that is only unhealthy. Kubernetes would.
 
 ## 13. Next steps
 
-First the order of work in [scope.md](scope.md#order-of-work). These wait until it is complete:
+First comes the rest of the [order of work](scope.md#order-of-work): real S3 events. These wait until it is complete:
 
 1. Read stored files again after a change of the content key
 2. Smaller list answers, so that opening a page cannot slow down the processing
@@ -649,7 +659,9 @@ First the order of work in [scope.md](scope.md#order-of-work). These wait until 
 4. Multipart uploads, multiple parents and streaming AI responses
 5. Kubernetes
 
-## 14. AWS setup for M4
+## 14. AWS setup (planned)
+
+For the first test with a real account:
 
 - Create a **billing alert first**. CloudTrail S3 data events and S3 storage can cost money, so check current pricing.
 - Enable CloudTrail S3 data events, read and write, for the demo buckets only.
@@ -669,7 +681,7 @@ First the order of work in [scope.md](scope.md#order-of-work). These wait until 
 | Alert details | How the data got there: the lineage graph, and the evidence behind each link |
 | Activity | What each person did, and which events arrived late |
 | Files | Where the sensitive data is, and where each file went |
-| Playground | How the components work together, using generated data |
+| Playground | How the components work together, in five stories with generated data |
 
 **Choices**
 - **React with Vite, not Next.js.** This is an internal tool, so it needs no server-side rendering or SEO, and Spring Boot is already the backend. The build is plain static files.
@@ -714,7 +726,7 @@ Measured on one machine with 4 cores that also ran the load generator, with gene
 
 ### How it scales
 
-Measured before the improvements at the end of this section.
+Measured on 29 December 2026, before the improvements at the end of this section and before files were compared by their content.
 
 | Changed | Events saved per second | Meaning |
 |---|---|---|

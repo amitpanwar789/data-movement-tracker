@@ -1,6 +1,6 @@
 # How I tested failures and heavy load
 
-Data Movement Tracker, 30 December 2026
+Data Movement Tracker. Tested on 29 to 31 December 2026
 
 This document explains what I broke on purpose, for how long, how the system reacted, and what the monitoring showed. It then does the same for the load tests.
 
@@ -21,10 +21,10 @@ This document explains what I broke on purpose, for how long, how the system rea
 
 ## 1. The short answer
 
-- **Failures:** I ran 17 failure scenarios and recorded them. I stopped, killed or froze the processor, Postgres, Kafka, the connector, the gateway and the AI provider. In 16 of them, no event was lost and none was stored twice. In the 17th, I deleted events from Kafka on purpose. The monitoring noticed it. Those events came back only because the connector was restarted later and sent its files again.
+- **Failures:** I ran 19 failure scenarios and recorded them. I stopped, killed or froze the processor, Postgres, Kafka, the connector, the gateway and the AI provider, and I sent malicious files. In 18 of them, no event was lost and none was stored twice. In the other one, I deleted events from Kafka on purpose. The monitoring noticed it. Those events came back only because the connector was restarted later and sent its files again.
 - **Monitoring:** the right alert appeared between about 15 seconds and 3 minutes after each failure, depending on the kind of problem.
-- **Load:** one processor saves about 700 to 800 small events per second on my 4-core test machine. In most cases, the limit is Postgres, not the processor.
-- **Both together:** I sent 360,000 events in 4 minutes, more than the system could handle, and killed a processor and Postgres in the middle. All 360,000 were stored.
+- **Load:** on my 4-core test machine, one processor handles about 290 small events per second, including reading the files and finding their sources. Before files were compared by their content, it was about 440. In most cases, the limit is Postgres, not the processor.
+- **Both together:** I sent 360,000 events in 4 minutes to two processors, more than the system could handle, and killed a processor and Postgres in the middle. All 360,000 were stored.
 - **Not everything is good.** Section 9 lists what is still weak.
 
 ---
@@ -44,7 +44,7 @@ AI prompts ----> AI gateway ----+  (the queue)
 | **S3 connector** | Reads the log files that say who uploaded, copied or downloaded which file |
 | **AI gateway** | Checks each AI prompt, records it, and only then sends it to the AI |
 | **Kafka** | The queue. Events wait here until somebody processes them |
-| **Processor** | Saves each event, scans files for PAN numbers, raises alerts and finds where data came from |
+| **Processor** | Saves each event, reads the files, raises alerts and finds where data came from |
 | **Postgres** | The database |
 | **Prometheus and Grafana** | The monitoring. They read numbers from every service every 5 seconds |
 
@@ -81,13 +81,23 @@ It was not enough that the services came back. I checked:
 - Did any good event end up as a dead letter by mistake?
 - Did exactly the right alerts fire, and did they go away afterwards?
 
-**The final count:** after all the scenarios, I compared every log file with the database. The log files contained **3,504 events. All 3,504 were stored, each exactly once.** This includes the events that were waiting, repeated or deleted during the failures.
+**The final count:** after scenarios 1 to 17, I compared every log file with the database. The log files contained **3,504 events. All 3,504 were stored, each exactly once.** This includes the events that were waiting, repeated or deleted during the failures.
 
 ### Where the numbers come from
 
 - Everything ran on **one cloud machine with 4 CPU cores and 16 GB of memory**, with generated data. There was no real AWS and no real AI provider.
 - For section 4, I ran every scenario again on 30 December with a recorder. It noted each stop, kill and freeze to the second, and I read the rest from Prometheus. **Times from the monitoring can be off by about 5 seconds**, because it reads the numbers every 5 seconds.
-- Sections 5 to 7 are from 29 December.
+- Sections 5 to 7 are from 29 December, unless they say something else.
+
+### Which version was tested
+
+On 30 December, the project learned to compare files by their content, and reading a file moved out of the queue to workers of its own. This changes speed and memory, but not the way in which events are saved.
+
+| Part of this document | Version |
+|---|---|
+| Scenarios 1 to 17 | Before that change, with the times that I recorded then. Automatic tests repeat all these kinds of failures on the current version, and they pass |
+| Scenarios 18 and 19, "Large files and memory", and load test 8 | Current version |
+| The other load tests, and section 7 | Before that change. Use them to compare, not as today's speed |
 
 ---
 
@@ -114,6 +124,8 @@ It was not enough that the services came back. I checked:
 | 15 | A file that cannot be read | a few seconds | 0 | no alert, too short |
 | 16 | Five small problems at the same time | 5 min 25 s | 0 | within 15 s |
 | 17 | Every container deleted and created again | about 20 s | 0 | the monitoring itself was down too |
+| 18 | Ten malicious files at once | about 2 min | 0 | no alert, the other files were not delayed |
+| 19 | What the workers read cannot be saved | 190 s | 0 | about 3 min |
 
 Before breaking anything, I also checked that a **healthy** system is quiet. I sent 30 files and 3 prompts. The monitoring counted exactly 33 new events, the queue was empty, every chart had data, and no alert fired.
 
@@ -319,6 +331,39 @@ This is my favourite scenario, because **no service is down**.
 
 **What happened:** the system was away for about 20 seconds. The connector sent all 2,285 old events again, and the processor ignored all of them within about 10 seconds. The old data was still there, and a new file was stored normally.
 
+### Reading files
+
+These two scenarios are from 30 and 31 December, on the current version. Since then, four workers read the files, each with a separate process that can be stopped.
+
+#### Scenario 18: ten malicious files at once
+
+**What I did:** files come from anybody, so I uploaded ten that are made to do harm, all at the same time. Behind them came 50 ordinary files.
+
+| Some of the files | Why it is dangerous |
+|---|---|
+| 1.6 MB that unpack to 300 MB | It fills the memory |
+| 70 KB of accents on one single letter | Sorting them correctly keeps a program busy for hours |
+| A sign that becomes 18 letters when the text is cleaned | The text grows after its size was checked |
+| Twelve zip files inside each other | A program that opens them all may never come back |
+
+**What happened:**
+
+- All 50 ordinary files were read and had their alerts after **11 seconds**.
+- The slow files were stopped after 30 seconds each, tried three times, and then only their hash was used. That was done after 111 seconds.
+- The processor did not crash, and used 0.4 GB afterwards.
+
+#### Scenario 19: files are read, but the result cannot be saved
+
+**What I did:** I locked the table for the findings, and uploaded 5 files. So the events could be saved, but nothing about the content of the files.
+
+| Time after the upload | What the monitoring showed |
+|---|---|
+| 5 s | 0 events waiting in the queue, but 5 files waiting |
+| 185 s | Alert **ScanningBehind** |
+| 190 s | I had removed the lock. All 5 files were done, and the alert was gone a few seconds later |
+
+**Why this needs its own alert:** the queue in Kafka was empty the whole time, so ProcessingStopped had no reason to fire. But without the content there is no alert for a sensitive file, and no link to its source.
+
 ---
 
 ## 5. Harder experiments on the older version
@@ -332,28 +377,31 @@ On 29 December, before I built the new linking design and the monitoring, a sepa
 | AI provider frozen, 500 prompts at once | Each caller waited 60 seconds and then got an error. Blocked prompts were still answered in 2 milliseconds | Same design |
 | Postgres's disk completely full | The processor waited and tried again. Nothing was lost | Same design |
 | Two processors, one of them frozen | The other one took over after about 12 seconds. All 3,000 events were stored once | Same mechanism |
-| A file that never finishes loading | **All processing stopped**, also after a restart | Fixed on 30 December. Separate workers read the files, a download may take 60 seconds, and reading the text 30 seconds |
+| A file that never finishes loading | **All processing stopped**, also after a restart | Fixed. Separate workers read the files. A download is stopped when nothing arrives for 60 seconds, and reading the text after 30 seconds |
 | 20,000 small log files, then a connector restart | It needed almost **6 minutes** before it read a new file | **Still open** |
 | Very large prompts in the Activity list | One page was 149 MB, and the processor **ran out of memory** | **Still open** |
 | 200 prompts at the same time | **32% failed** | Fixed, see section 6 |
 
-**Large files and memory (tested on the new version).** I gave the system 8 files of almost 10 MB, each with 890,000 PANs. It scans 4 at a time.
+### Large files and memory
+
+I gave the system 8 very large files. It reads 4 at a time.
+
+**Before files were compared by their content**, with 8 files of almost 10 MB and 890,000 PANs in each:
 
 | Memory for the processor | Result |
 |---|---|
 | 700 MB for Java | It crashed and restarted **9 times** in under 3 minutes, and finished no file |
-| 1 GB for Java | All 8 files were scanned |
-| A container with 2 GB, final settings (Java may use half) | All 8 files in 122 seconds, no crash |
+| 1 GB for Java | All 8 files were read |
+| A container with 2 GB | All 8 files in 122 seconds, no crash |
 
-This is why the README now says to give Docker at least 4 GB.
+**The current version**, with 8 files of 9 to 45 MB: two with 880,000 PANs, the others with long texts and tables:
 
-**Malicious files (added on 30 December).** Files come from anybody, so I uploaded ten that are made to do harm, all at once: a few kilobytes that unpack to 300 MB, a text that would keep a program busy for hours, signs that become 18 times longer when they are cleaned, twelve zip files inside each other, and more. Behind them came 50 ordinary files.
+| Memory for the container | Result |
+|---|---|
+| 1.5 GB | One crash. The processor continued by itself and still read all 8 files, in 130 seconds |
+| 2 GB | All 8 files in about 75 seconds, with at most 1.8 GB. No crash |
 
-- All 50 ordinary files were read and had their alerts after **11 seconds**.
-- The slow files were stopped after 30 seconds each, tried three times, and then only their hash was used.
-- The processor did not crash, and used 0.4 GB afterwards.
-
-**Update, 30 December:** files are now read in separate processes, and their content is compared. I repeated the test with 8 files of 9 to 45 MB. In a container with 2 GB, all were read in about 75 seconds, with at most 1.8 GB and no crash. With 1.5 GB, the processor crashed once, continued by itself, and still read all of them.
+This is why the README says to give Docker at least 4 GB.
 
 ---
 
@@ -376,6 +424,8 @@ It writes real files and log files, so the events go through the real connector,
 3. Start the processor and measure how fast the queue gets empty.
 
 This shows what the processor can do at most, because there is always enough work waiting.
+
+**Tests 1 to 7 are from the version before files were compared by their content.** Test 8 shows what that comparison costs.
 
 **Please use these numbers only to compare.** The load generator, Kafka, Postgres and the processor all shared the same 4 cores. A real server would give other numbers.
 
@@ -459,13 +509,24 @@ I first filled the database with **1 million events and 500,000 files**. Then I 
 
 With this much data, one request for the Files page takes about 1.5 seconds, and the Activity page about 1 second. **So people who only look at the UI can slow down the processing. This is still open.**
 
+### Test 8: what does comparing content cost?
+
+I ran the version before the change and the current one directly after each other, until every file was read and every link was made:
+
+| Files | Before | Now |
+|---|---|---|
+| Very small, with 4 PANs | 436 events per second | 292 |
+| About one page of text | 455, without comparing the text | 235, with the comparison |
+
+**What it means:** each upload needs one more write to the database, and a second program reads the file. That is the price for recognising edited files, and for a slow or broken file no longer stopping the others. The results differ by up to a fifth from one run to the next.
+
 ### Which part is the bottleneck, and when?
 
 | Situation | The bottleneck | Why |
 |---|---|---|
 | Normal, many small files | **Postgres** | Each event is one separate write to the disk |
 | Files with very many PANs | **Postgres** | It has to store thousands of fingerprints |
-| Too little CPU for the processors | **Processor** | Scanning needs CPU |
+| Files with much text, or too little CPU for the processors | **Processor** | Reading and comparing text needs CPU |
 | One very busy file or person | **One Kafka partition** | Only one thread can work on it |
 | Many open pages and much data | **Postgres** | Slow list queries |
 
@@ -525,12 +586,21 @@ This was the hardest test. **Two processors got 1,500 events per second for 4 mi
 | The gateway fails under load | Load test 6 | More than 10% failed | 0 failed |
 | A stopped Kafka raised no reliable alert | Scenario 8, first attempt, and a review | No alert in 5 minutes | Alert after 61 seconds |
 | Nobody could see that work had stopped | First review | Health check said "UP" in 4 stuck situations | 17 alerts and a dashboard |
+| One file that cannot be read stops everything | Section 5 | All processing stopped | Workers of their own, with limits for time and memory |
+| Text that grows, or takes hours to clean | Review of the current version | Could crash the processor again and again | Cleaned in the separate process, tried at most three times |
+| Large files need too much memory | I repeated the memory test after a later change | One crash with 2 GB | No crash, at most 1.8 GB |
 
 **How I know that the fixes did not break the links:** I let the original version and the new version process the same 21,000 random events. While the new version worked, two processors ran and I killed one of them. All **5,188 links** and all 719 deleted file versions were identical.
 
 **How I know that the tests can find mistakes:** I removed safety measures from a copy of the code, one at a time. At first, a few removals were not noticed, so I added the missing tests. Now each one makes a test fail.
 
-**My tests had mistakes too.** Several times, a test failed although the system was fine. The latest one happened while I prepared this document: scenario 16 uploaded its files a fraction of a second before its own database lock was ready. When I repeated it 45 times, it went wrong 18 times. I corrected the test and repeated the scenarios from there. A test that fails "sometimes" always has a reason, and it is worth finding.
+**My tests had mistakes too.** Several times, a test failed although the system was fine. Three examples:
+
+- Scenario 16 uploaded its files a fraction of a second before its own database lock was ready. When I repeated it 45 times, it went wrong 18 times.
+- On GitHub's slower machine, a test asked for the length of the queue before the monitoring knew it. After a fresh start, that takes about 15 seconds.
+- When the processor is stopped, two alerts are correct. The test expected them in a fixed order, but on an idle system the other one can be first.
+
+I corrected each test after I had found the reason. A test that fails "sometimes" always has a reason, and it is worth finding.
 
 ---
 
@@ -541,7 +611,7 @@ This was the hardest test. **Two processors got 1,500 events per second for 4 mi
 - **Open UI pages** slow down the processing when there is much data, and very large prompts can make the processor run out of memory.
 - **After a restart, the connector sends everything again.** This does no harm, but with many files it takes minutes.
 - **Prompt records have no second copy.** If Kafka loses them, they are gone.
-- **Files whose text we cannot read** (images, scans, files with a password, more than 50 MB) raise no alert, even in a public bucket.
+- **Files whose text we cannot read** (images, scans, files with a password, more than 50 MB, or stopped because they were too slow) raise no alert, even in a public bucket.
 - **Alerts are only shown on a page.** Nobody gets an e-mail or a message.
 
 **Not tested**
@@ -578,7 +648,7 @@ This command runs for 150 seconds. Watch the dashboard in the meantime. The aler
 docker compose start processor
 ```
 
-When I did this, about 30,000 events were waiting at the highest point. The processor then handled up to 1,250 per second, and the queue was empty in under a minute.
+About 30,000 events are then waiting at the highest point. In a shorter run on the current version, with 12,000 events, the queue was empty half a minute after the restart.
 
 **Experiment 2: freeze the database**
 
@@ -592,7 +662,7 @@ Wait for one minute, look at the dashboard, and then:
 docker compose unpause postgres
 ```
 
-**Run all the scenarios of section 4** (about 25 minutes). The first command runs the monitoring scenarios and the second one the crash scenarios:
+**Run the scenarios of section 4 automatically.** The first command causes failures and checks the alerts (about 22 minutes). The second one checks that crashes lose nothing (about 9 minutes):
 
 ```bash
 make monitoring
